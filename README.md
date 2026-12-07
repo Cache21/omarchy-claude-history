@@ -7,6 +7,10 @@
 A centered overlay menu for the [Omarchy shell](https://omarchy.org/) that lists
 your **Claude Code chat history** and lets you **resume** any chat from the keyboard.
 
+[![Demo: browsing, previewing, searching and resuming Claude Code chats](docs/demo.jpg)](docs/demo.mp4)
+
+<sub>▶ Click the image to watch the demo (1 min). Every chat in it is made up.</sub>
+
 - Chats are grouped by day (Today, Yesterday, the weekday, then the month), newest
   first, with Claude's AI-generated title, the project folder and the number of prompts.
 - Every project that still has a resumable chat is a **tab**; the menu opens on the
