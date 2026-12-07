@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "manuel-artia.claude-history",
+  "name": "Claude history",
+  "version": "1.4.2",
+  "author": "Manuel Artia",
+  "license": "MIT",
+  "description": "Centered menu listing your Claude Code chat history, with active projects as tabs and a preview; Enter resumes a chat or focuses it if it is already open.",
+  "kinds": [
+    "menu",
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "menu": "Menu.qml",
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Claude history",
+    "description": "Opens the Claude Code chat history",
+    "category": "Tools",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  },
+  "keepLoaded": true
+}

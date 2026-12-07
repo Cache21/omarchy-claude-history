@@ -1,0 +1,407 @@
+#!/usr/bin/env bash
+# claude-history — data and actions for the manuel-artia.claude-history panel.
+#
+#   claude-history list               JSON array of Claude Code sessions, newest first
+#   claude-history resume <id> <dir>  open a terminal in <dir> running `claude --resume <id>`
+#   claude-history copy <id> <dir>    copy the resume command to the clipboard
+#   claude-history preview <id>       JSON: the last messages of a session's transcript
+#   claude-history context            the active terminal's folder, if it is one
+#
+# resume first looks for the session already running (~/.claude/sessions/<pid>.json,
+# which Claude Code keeps for every live session) and focuses its window, or its
+# tmux pane, instead of opening a second `claude` on the same transcript.
+#
+# Sessions come from ~/.claude/history.jsonl (one line per prompt), enriched with
+# the AI-generated title stored in each session's transcript under
+# ~/.claude/projects/. A session without a transcript can no longer be resumed.
+set -euo pipefail
+
+CLAUDE_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+UUID_RE='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+
+valid_id() { [[ $1 =~ $UUID_RE ]]; }
+
+claude_bin() {
+  local c
+  for c in "$(command -v claude 2>/dev/null || true)" \
+           "$HOME/.local/state/omarchy/agent-accounts/bin/claude" \
+           "$HOME/.local/bin/claude" "$HOME/.claude/local/claude" /usr/bin/claude; do
+    [[ -n $c && -x $c ]] && { printf '%s\n' "$c"; return 0; }
+  done
+  return 1
+}
+
+cmd_list() {
+  /usr/bin/python3 -I - "$CLAUDE_DIR" <<'PY'
+import json, os, re, sys, glob
+
+claude_dir = sys.argv[1]
+uuid_re = re.compile(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')
+MAX_SESSIONS = 500
+MAX_TEXT = 240
+
+def clean(s, n=MAX_TEXT):
+    s = " ".join(str(s or "").split())
+    return s if len(s) <= n else s[: n - 1] + "…"
+
+sessions = {}
+try:
+    with open(os.path.join(claude_dir, "history.jsonl"), encoding="utf-8", errors="replace") as f:
+        for line in f:
+            try:
+                e = json.loads(line)
+            except Exception:
+                continue
+            sid = e.get("sessionId")
+            if not isinstance(sid, str) or not uuid_re.match(sid):
+                continue
+            ts = e.get("timestamp")
+            if not isinstance(ts, (int, float)):
+                continue
+            text = e.get("display") if isinstance(e.get("display"), str) else ""
+            s = sessions.get(sid)
+            if s is None:
+                s = sessions[sid] = {"id": sid, "project": "", "first": ts, "last": ts,
+                                     "prompts": 0, "firstPrompt": "", "lastPrompt": ""}
+            s["prompts"] += 1
+            if isinstance(e.get("project"), str):
+                s["project"] = e["project"][:1024]
+            if ts <= s["first"]:
+                s["first"] = ts
+            if ts >= s["last"]:
+                s["last"] = ts
+                if text.strip():
+                    s["lastPrompt"] = text
+            # The first real prompt names the session; slash commands are noise.
+            if text.strip() and not s["firstPrompt"] and not text.lstrip().startswith("/"):
+                s["firstPrompt"] = text
+except FileNotFoundError:
+    pass
+
+# Transcripts: which sessions can still be resumed, and their AI titles.
+titles, resumable = {}, set()
+for path in glob.glob(os.path.join(claude_dir, "projects", "*", "*.jsonl")):
+    sid = os.path.basename(path)[:-6]
+    if sid not in sessions:
+        continue
+    resumable.add(sid)
+    custom = ai = None
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if '"custom-title"' in line or '"ai-title"' in line:
+                    try:
+                        e = json.loads(line)
+                    except Exception:
+                        continue
+                    if e.get("type") == "custom-title" and isinstance(e.get("customTitle"), str):
+                        custom = e["customTitle"]
+                    elif e.get("type") == "ai-title" and isinstance(e.get("aiTitle"), str):
+                        ai = e["aiTitle"]
+    except OSError:
+        continue
+    if custom or ai:
+        titles[sid] = custom or ai
+
+# Sessions running right now: Claude Code keeps <pid>.json per live process.
+# procStart is the process start time, so a recycled pid doesn't count.
+live = set()
+for path in glob.glob(os.path.join(claude_dir, "sessions", "*.json")):
+    try:
+        with open(path, encoding="utf-8") as f:
+            rec = json.load(f)
+        pid = int(rec.get("pid"))
+        with open(f"/proc/{pid}/stat") as f:
+            start = f.read().rsplit(")", 1)[1].split()[19]
+        if str(rec.get("procStart")) == start and isinstance(rec.get("sessionId"), str):
+            live.add(rec["sessionId"])
+    except Exception:
+        continue
+
+home = os.path.expanduser("~")
+out = []
+for s in sorted(sessions.values(), key=lambda s: s["last"], reverse=True)[:MAX_SESSIONS]:
+    project = s["project"]
+    short = "~" + project[len(home):] if project == home or project.startswith(home + "/") else project
+    out.append({
+        "id": s["id"],
+        "title": clean(titles.get(s["id"]) or s["firstPrompt"] or s["lastPrompt"] or s["id"], 160),
+        "prompt": clean(s["lastPrompt"] or s["firstPrompt"]),
+        "project": project,
+        "projectShort": clean(short, 120),
+        "last": int(s["last"]),
+        "prompts": s["prompts"],
+        "resumable": s["id"] in resumable,
+        "running": s["id"] in live,
+    })
+json.dump(out, sys.stdout, ensure_ascii=False)
+PY
+}
+
+# The pid of the live process running session <id>, if any.
+live_pid() {
+  local id=$1 f pid start
+  for f in "$CLAUDE_DIR"/sessions/*.json; do
+    [[ -f $f ]] || continue
+    [[ $(jq -r '.sessionId // empty' "$f" 2>/dev/null) == "$id" ]] || continue
+    pid=$(jq -r '.pid // empty' "$f" 2>/dev/null)
+    [[ $pid =~ ^[0-9]+$ && -r /proc/$pid/stat ]] || continue
+    start=$(sed 's/.*) //' "/proc/$pid/stat" | awk '{print $20}')
+    [[ $(jq -r '.procStart // empty' "$f") == "$start" ]] || continue
+    printf '%s\n' "$pid"
+    return 0
+  done
+  return 1
+}
+
+parent_of() { sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | awk '{print $2}'; }
+
+# Walk up a pid's parents until one owns a Hyprland window.
+window_pid_for() {
+  local pid=$1 wins
+  wins=$(hyprctl clients -j 2>/dev/null | jq -r '.[].pid') || return 1
+  while [[ $pid =~ ^[0-9]+$ ]] && (( pid > 1 )); do
+    grep -qxF "$pid" <<<"$wins" && { printf '%s\n' "$pid"; return 0; }
+    pid=$(parent_of "$pid")
+  done
+  return 1
+}
+
+focus_pid() {
+  hyprctl dispatch "hl.dsp.focus({ window = \"pid:$1\" })" >/dev/null 2>&1 \
+    || hyprctl dispatch focuswindow "pid:$1" >/dev/null 2>&1
+}
+
+# Bring the live session <pid> to the front. Inside tmux the pane is selected
+# and a terminal attached to its session focused (or one opened).
+focus_live() {
+  local pid=$1 wpid pane="" session="" p ppid line cpid
+  if tr '\0' '\n' <"/proc/$pid/environ" 2>/dev/null | grep -q '^TMUX='; then
+    declare -A panes=()
+    while IFS=$'\t' read -r ppid line; do panes[$ppid]=$line; done \
+      < <(tmux list-panes -a -F $'#{pane_pid}\t#{session_name}\t#{pane_id}' 2>/dev/null)
+    p=$pid
+    while [[ $p =~ ^[0-9]+$ ]] && (( p > 1 )); do
+      if [[ -n ${panes[$p]:-} ]]; then
+        IFS=$'\t' read -r session pane <<<"${panes[$p]}"
+        break
+      fi
+      p=$(parent_of "$p")
+    done
+    if [[ -n $pane ]]; then
+      tmux select-window -t "$pane" 2>/dev/null || true
+      tmux select-pane -t "$pane" 2>/dev/null || true
+      while read -r cpid; do
+        [[ -n $cpid ]] || continue
+        if wpid=$(window_pid_for "$cpid"); then focus_pid "$wpid"; return 0; fi
+      done < <(tmux list-clients -t "=$session" -F '#{client_pid}' 2>/dev/null)
+      setsid -f omarchy-launch-tui --app-id=org.omarchy.claude --title=Claude tmux attach-session -t "=$session"
+      return 0
+    fi
+  fi
+  if wpid=$(window_pid_for "$pid"); then focus_pid "$wpid"; return 0; fi
+  return 1
+}
+
+cmd_resume() {
+  local id=${1:-} dir=${2:-}
+  valid_id "$id" || { echo "invalid session id" >&2; exit 2; }
+  [[ -d $dir ]] || dir=$HOME
+  local pid
+  if pid=$(live_pid "$id"); then
+    focus_live "$pid" && exit 0
+    echo "running elsewhere" >&2
+    exit 4
+  fi
+  local bin
+  bin=$(claude_bin) || { echo "claude not found" >&2; exit 3; }
+  cd -- "$dir"
+  exec setsid -f omarchy-launch-tui --app-id=org.omarchy.claude --title=Claude "$bin" --resume "$id"
+}
+
+cmd_copy() {
+  local id=${1:-} dir=${2:-}
+  valid_id "$id" || { echo "invalid session id" >&2; exit 2; }
+  printf 'cd %q && claude --resume %s' "$dir" "$id" | wl-copy
+}
+
+cmd_preview() {
+  local id=${1:-}
+  valid_id "$id" || { echo "invalid session id" >&2; exit 2; }
+  local f
+  f=$(compgen -G "$CLAUDE_DIR/projects/*/$id.jsonl" | head -n1) || true
+  [[ -n $f ]] || { echo '[]'; exit 0; }
+  /usr/bin/python3 -I - "$f" <<'PY'
+# The last messages of a transcript, with their markdown turned into plain
+# blocks the panel draws itself: {"role", "blocks": [{"t": kind, "x": text}]}.
+# Kinds: p (paragraph), h (heading), li (list item), q (quote), code,
+# math (display formula, flattened to one line), table (one row per line).
+import json, re, sys
+MAX_MESSAGES, MAX_BLOCKS, MAX_CHARS = 6, 10, 900
+
+GREEK = {n: c for n, c in zip(
+    "alpha beta gamma delta epsilon varepsilon zeta eta theta vartheta iota kappa lambda mu nu xi pi rho sigma tau upsilon phi varphi chi psi omega Gamma Delta Theta Lambda Xi Pi Sigma Phi Psi Omega".split(),
+    "αβγδεεζηθθικλμνξπρστυφφχψωΓΔΘΛΞΠΣΦΨΩ")}
+SYMBOLS = {"cdot": "·", "times": "×", "le": "≤", "leq": "≤", "ge": "≥", "geq": "≥", "neq": "≠", "ne": "≠",
+           "approx": "≈", "sim": "∼", "pm": "±", "sum": "∑", "prod": "∏", "int": "∫", "infty": "∞",
+           "to": "→", "rightarrow": "→", "leftarrow": "←", "Rightarrow": "⇒", "in": "∈", "partial": "∂",
+           "sqrt": "√", "ldots": "…", "dots": "…", "cdots": "⋯", "mid": "|", "quad": " ", "qquad": " ",
+           "left": "", "right": "", "big": "", "Big": "", "displaystyle": ""}
+SUB = dict(zip("0123456789+-=()aehijklmnoprstuvx", "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓ"))
+SUP = dict(zip("0123456789+-=()ni", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱ"))
+
+def tex(t):
+    """LaTeX to readable Unicode: the common cases, not a renderer."""
+    def known(m):
+        name = m.group(1)
+        if name in GREEK: return GREEK[name] + " "
+        if name in SYMBOLS: return SYMBOLS[name] + " "
+        return m.group(0)
+    # Known symbols first, while every command still ends at a backslash or brace.
+    t = re.sub(r"\\([A-Za-z]+)(?![A-Za-z])", known, t)
+    for _ in range(3):
+        t = re.sub(r"\\(?:text|mathrm|mathbf|mathit|mathcal|mathbb|mathsf|mathscr|operatorname|textbf|boldsymbol)\{([^{}]*)\}", r" \1 ", t)
+        t = re.sub(r"\\(?:underbrace|overbrace)\{([^{}]*)\}(?:[_^]\{[^{}]*\})?", r"\1", t)
+        t = re.sub(r"\\(?:hat|widehat)(?:\{\s*(\w)\s*\}|\s*([^\W_])(?![^\W_]))", lambda m: (m.group(1) or m.group(2)) + "\u0302", t)
+        t = re.sub(r"\\(?:bar|overline)(?:\{\s*(\w)\s*\}|\s*([^\W_])(?![^\W_]))", lambda m: (m.group(1) or m.group(2)) + "\u0304", t)
+        t = re.sub(r"\\(?:bar|overline)\{\s*([^{}]*?)\s*\}", lambda m: "".join(c + "\u0305" for c in m.group(1)), t)
+        t = re.sub(r"\\widehat\{\s*([^{}]*?)\s*\}", r"\1", t)
+        t = re.sub(r"\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}", r"(\1)/(\2)", t)
+        t = re.sub(r"\\sqrt\{([^{}]*)\}", r"√(\1)", t)
+    t = re.sub(r"\\(?:mathcal|mathbb|mathsf|mathscr|mathbf|mathrm)\s+(\w)", r"\1", t)
+    t = re.sub(r"\\[,;:! ]", " ", t)
+    t = re.sub(r"\\([A-Za-z]+)", r"\1", t)          # anything left: its bare name
+    def script(table, mark):
+        def repl(m):
+            body = m.group(1) if m.group(1) is not None else m.group(2)
+            body = body.strip()
+            if body and all(c in table for c in body):
+                return "".join(table[c] for c in body)
+            return mark + body if len(body) == 1 else mark + "(" + body + ")"
+        return repl
+    t = re.sub(r"\s+([_^])", r"\1", t)             # "β _0" -> "β_0"
+    t = re.sub(r"_\{([^{}]*)\}|_([A-Za-z0-9])", script(SUB, "_"), t)
+    t = re.sub(r"\^\{([^{}]*)\}|\^([A-Za-z0-9])", script(SUP, "^"), t)
+    t = t.replace("{", "").replace("}", "")
+    t = re.sub(r"\s+([,.;:)])", r"\1", t)
+    return " ".join(t.split())
+
+def inline(t):
+    t = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", t)          # images -> alt text
+    t = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", t)           # links -> text
+    t = re.sub(r"(\*\*|__)(.+?)\1", r"\2", t)                # bold
+    t = re.sub(r"(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?!\w)", r"\1", t)  # italic
+    t = re.sub(r"`([^`]+)`", r"\1", t)                       # inline code
+    t = re.sub(r"\$([^$\n]+)\$", lambda m: tex(m.group(1)), t)  # inline math
+    t = re.sub(r"<[^>\n]{1,80}>", "", t)                     # stray tags
+    return " ".join(t.split())
+
+def blocks_of(text):
+    out, para = [], []
+    def flush():
+        if para:
+            out.append({"t": "p", "x": inline(" ".join(para))})
+            para.clear()
+    lines = text.split("\n")
+    i = 0
+    while i < len(lines):
+        raw = lines[i]; line = raw.strip()
+        if line.startswith("```"):
+            flush(); body = []; i += 1
+            while i < len(lines) and not lines[i].strip().startswith("```"):
+                body.append(lines[i].rstrip()); i += 1
+            if len(body) > 8: body = body[:8] + ["…"]
+            out.append({"t": "code", "x": "\n".join(body)})
+        elif line.startswith("$$"):
+            flush(); body = [line[2:]]
+            if not (len(line) > 2 and line.endswith("$$")):
+                i += 1
+                while i < len(lines) and "$$" not in lines[i]:
+                    body.append(lines[i].strip()); i += 1
+                if i < len(lines): body.append(lines[i].strip())
+            formula = " ".join(" ".join(body).replace("$$", " ").split())
+            if formula: out.append({"t": "math", "x": tex(formula)})
+        elif re.match(r"^#{1,6}\s", line):
+            flush(); out.append({"t": "h", "x": inline(line.lstrip("#"))})
+        elif line.startswith(">"):
+            flush(); out.append({"t": "q", "x": inline(line.lstrip("> "))})
+        elif re.match(r"^([-*+]|\d+[.)])\s+", line):
+            flush()
+            m = re.match(r"^(\d+[.)])\s+(.*)", line)
+            out.append({"t": "li", "x": (m.group(1) + " " + inline(m.group(2))) if m else "• " + inline(line[1:])})
+        elif line.startswith("|"):
+            flush()
+            if not re.match(r"^\|[\s:|-]+\|?$", line):
+                cells = [inline(c) for c in line.strip("|").split("|")]
+                row = "  ·  ".join(c for c in cells if c)
+                if out and out[-1]["t"] == "table": out[-1]["x"] += "\n" + row
+                else: out.append({"t": "table", "x": row})
+        elif re.match(r"^(-{3,}|\*{3,}|_{3,})$", line) or not line:
+            flush()
+        else:
+            para.append(line)
+        i += 1
+    flush()
+    # Bound the message: whole blocks while they fit, then an ellipsis.
+    kept, used = [], 0
+    for b in out:
+        if not b["x"]: continue
+        if len(kept) >= MAX_BLOCKS or used >= MAX_CHARS:
+            kept.append({"t": "p", "x": "…"}); break
+        if used + len(b["x"]) > MAX_CHARS:
+            b = {"t": b["t"], "x": b["x"][: MAX_CHARS - used].rstrip() + "…"}
+        kept.append(b); used += len(b["x"])
+    return kept
+
+msgs = []
+with open(sys.argv[1], encoding="utf-8", errors="replace") as f:
+    for line in f:
+        if '"type":"user"' not in line and '"type":"assistant"' not in line:
+            continue
+        try:
+            e = json.loads(line)
+        except Exception:
+            continue
+        if e.get("isSidechain") or e.get("isMeta") or e.get("isCompactSummary") or e.get("type") not in ("user", "assistant"):
+            continue
+        content = (e.get("message") or {}).get("content")
+        if isinstance(content, str):
+            parts = [content]
+        elif isinstance(content, list):
+            parts = [b.get("text", "") for b in content
+                     if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)]
+        else:
+            continue
+        text = "\n".join(p for p in parts if p.strip())
+        # Tool results, slash-command echoes and reminders are not conversation.
+        if not text.strip() or text.lstrip().startswith("<"):
+            continue
+        role = e["type"]
+        if msgs and msgs[-1]["role"] == role == "assistant":
+            msgs[-1]["text"] += "\n\n" + text
+        else:
+            msgs.append({"role": role, "text": text})
+        if len(msgs) > 4 * MAX_MESSAGES:
+            msgs = msgs[-MAX_MESSAGES:]
+json.dump([{"role": m["role"], "blocks": blocks_of(m["text"])} for m in msgs[-MAX_MESSAGES:]],
+          sys.stdout, ensure_ascii=False)
+PY
+}
+
+# The folder of the focused terminal, or nothing when the focused window
+# is not one (omarchy-cmd-terminal-cwd falls back to $HOME then).
+cmd_context() {
+  local cwd
+  cwd=$(omarchy-cmd-terminal-cwd 2>/dev/null) || exit 0
+  [[ -n $cwd && $cwd != "$HOME" && -d $cwd ]] && printf '%s\n' "$cwd"
+  exit 0
+}
+
+case ${1:-} in
+  list) cmd_list ;;
+  resume) shift; cmd_resume "$@" ;;
+  copy) shift; cmd_copy "$@" ;;
+  preview) shift; cmd_preview "$@" ;;
+  context) cmd_context ;;
+  *) echo "usage: claude-history list | resume <id> <dir> | copy <id> <dir> | preview <id> | context" >&2; exit 2 ;;
+esac

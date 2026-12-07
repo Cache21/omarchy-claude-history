@@ -1,0 +1,72 @@
+// node tests/model.test.js
+const fs = require("fs"), path = require("path"), assert = require("assert")
+const src = fs.readFileSync(path.join(__dirname, "..", "Model.js"), "utf8").replace(".pragma library", "")
+const M = new Function(src + "; return { parseSessions, filterSessions, moveSelection, fold, dayGroup, buildRows, rowIndexOf, isUntitled, matchRanges, payloadQuery, projectTabs, projectLabel, stepTab, projectForFolder, parsePreview }")()
+
+const id = "ce6e7f12-d1cc-4286-a396-56b3ba86c57f"
+const rows = M.parseSessions(JSON.stringify([
+  { id, title: "Configuración de Hyprland", prompt: "x", project: "/home/u/Work", projectShort: "~/Work", last: 1000, prompts: 3, resumable: true, running: true },
+  { id: "not-a-uuid", title: "bad" },
+  { id: id.replace("c", "d"), title: '<img src="https://example.invalid/t">', prompt: "", project: "/home/u", projectShort: "~", last: 5, prompts: 1, resumable: false },
+]))
+assert.strictEqual(rows.length, 2, "rejects invalid ids")
+assert.strictEqual(rows[1].title, '<img src="https://example.invalid/t">', "markup kept as plain text (rendered with Text.PlainText)")
+assert.deepStrictEqual(M.parseSessions("garbage"), [])
+assert.deepStrictEqual(M.parseSessions('{"a":1}'), [])
+assert.strictEqual(M.filterSessions(rows, "configuracion work", false).length, 1, "accent-insensitive, multi-word")
+assert.strictEqual(M.filterSessions(rows, "", false).length, 1, "hides archived")
+assert.strictEqual(M.filterSessions(rows, "", true).length, 2, "shows archived")
+assert.strictEqual(M.moveSelection(0, -1, 5), 0)
+assert.strictEqual(M.moveSelection(4, 1, 5), 4)
+assert.strictEqual(M.moveSelection(3, 0, 0), 0)
+const now = new Date(2026, 11, 7, 12, 0).getTime()
+assert.strictEqual(M.dayGroup(new Date(2026, 11, 7, 0, 5).getTime(), now).kind, "today")
+assert.strictEqual(M.dayGroup(new Date(2026, 11, 6, 23, 0).getTime(), now).kind, "yesterday")
+assert.strictEqual(M.dayGroup(new Date(2026, 11, 2, 9, 0).getTime(), now).kind, "weekday")
+assert.strictEqual(M.dayGroup(new Date(2026, 10, 29, 9, 0).getTime(), now).kind, "month")
+assert.strictEqual(M.dayGroup(new Date(2025, 10, 29, 9, 0).getTime(), now).sameYear, false)
+const grows = M.buildRows([{ last: now - 1000 }, { last: now - 2000 }, { last: new Date(2026, 10, 1).getTime() }], now)
+assert.deepStrictEqual(grows.map(r => r.header ? "H" : r.sessionIndex), ["H", 0, 1, "H", 2])
+assert.strictEqual(M.rowIndexOf(grows, 2), 4)
+assert.strictEqual(M.isUntitled({ title: "/resume" }), true)
+assert.strictEqual(M.isUntitled({ title: "/ruta/a algo" }), false)
+assert.strictEqual(M.isUntitled({ title: "Hola" }), false)
+assert.deepStrictEqual(M.matchRanges("Configuración de Hyprland", "configuracion"), [{ start: 0, end: 13 }], "accent-insensitive")
+assert.deepStrictEqual(M.matchRanges("Plugin para shell", "para pl"), [{ start: 0, end: 2 }, { start: 7, end: 11 }])
+assert.deepStrictEqual(M.matchRanges("aaaa", "aa"), [{ start: 0, end: 4 }], "adjacent matches merge")
+assert.deepStrictEqual(M.matchRanges("work", "@work"), [], "@ words mark nothing")
+assert.deepStrictEqual(M.matchRanges("work", ""), [])
+assert.strictEqual(M.payloadQuery('{"query":"para"}'), "para")
+assert.strictEqual(M.payloadQuery(JSON.stringify({ query: "a\nb" })), "a b", "control chars dropped")
+assert.strictEqual(M.payloadQuery('{"query":42}'), "")
+assert.strictEqual(M.payloadQuery("nope"), "")
+assert.strictEqual(M.payloadQuery(JSON.stringify({ query: "x".repeat(500) })).length, 200)
+assert.strictEqual(rows[0].running, true)
+assert.strictEqual(M.filterSessions(rows, "@work", true).length, 1, "@ matches the project only")
+assert.strictEqual(M.filterSessions(rows, "@hyprland", true).length, 0, "@ ignores the title")
+assert.strictEqual(M.filterSessions(rows, "", true, "/home/u").length, 1, "pinned project")
+const tabs = M.projectTabs(rows, false)
+assert.deepStrictEqual(tabs.map(t => t.project), ["", "/home/u/Work"], "only projects with a resumable chat")
+assert.deepStrictEqual(tabs.map(t => t.count), [1, 1])
+assert.strictEqual(M.projectTabs(rows, true)[0].count, 2, "all counts archived when shown")
+assert.strictEqual(M.projectLabel("~/Documents/notes-obsidian"), "notes-obsidian")
+assert.strictEqual(M.projectLabel("~"), "~")
+assert.strictEqual(M.stepTab(0, -1, 3), 2)
+assert.strictEqual(M.stepTab(2, 1, 3), 0)
+const projects = [{ project: "/home/u/Work" }, { project: "/home/u" }]
+assert.strictEqual(M.projectForFolder(projects, "/home/u/Work/sub", "/home/u"), "/home/u/Work")
+assert.strictEqual(M.projectForFolder(projects, "/home/u/Work", "/home/u"), "/home/u/Work")
+assert.strictEqual(M.projectForFolder(projects, "/home/u", "/home/u"), "", "home never pins")
+assert.strictEqual(M.projectForFolder(projects, "/home/u/Workshop", "/home/u"), "", "prefix must be a folder")
+const pv = M.parsePreview(JSON.stringify([
+  { role: "user", blocks: [{ t: "p", x: "<b>hi</b>" }] },
+  { role: "system", blocks: [{ t: "p", x: "x" }] },
+  { role: "assistant", blocks: [{ t: "evil", x: "x" }, { t: "code", x: "a".repeat(2000) }, { t: "p", x: "" }] },
+  { role: "assistant", blocks: "nope" },
+]))
+assert.strictEqual(pv.length, 2)
+assert.strictEqual(pv[0].blocks[0].x, "<b>hi</b>", "markup kept as plain text (rendered with Text.PlainText)")
+assert.deepStrictEqual(pv[1].blocks.map(b => b.t), ["code"], "unknown kinds and empty blocks dropped")
+assert.strictEqual(pv[1].blocks[0].x.length, 1000)
+assert.deepStrictEqual(M.parsePreview("nope"), [])
+console.log("ok")

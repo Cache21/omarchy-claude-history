@@ -1,0 +1,35 @@
+{
+  "tooltip": "Claude Code history",
+  "placeholder": "Search chats… (@ for a project)",
+  "count": {
+    "one": "%1 chat",
+    "other": "%1 chats"
+  },
+  "prompts": {
+    "one": "%1 prompt",
+    "other": "%1 prompts"
+  },
+  "archived": "archived",
+  "loading": "Loading…",
+  "empty": "No Claude Code chats yet",
+  "noMatches": "No chats match",
+  "note.copied": "Resume command copied",
+  "note.archived": "This chat's transcript is gone; it can't be resumed",
+  "running": "open",
+  "preview.empty": "No messages to show",
+  "note.elsewhere": "This chat is running, but its window couldn't be found",
+  "note.failed": "Couldn't resume this chat",
+  "tab.all": "All",
+  "day.today": "Today",
+  "day.yesterday": "Yesterday",
+  "untitled": "Untitled",
+  "key.resume": "resume",
+  "key.copy": "copy",
+  "key.project": "project",
+  "key.close": "close",
+  "archived.show": {
+    "one": "%1 archived",
+    "other": "%1 archived"
+  },
+  "archived.hide": "hide archived"
+}

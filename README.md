@@ -1,0 +1,81 @@
+# Claude history — Omarchy plugin
+
+> ⚠️ **Vibe-coded.** Written by an AI coding agent (Claude Code) from prompts.
+> It works and has tests, but read the code before you enable it: Omarchy
+> plugins run unsandboxed inside `omarchy-shell`.
+
+A centered overlay menu for the [Omarchy shell](https://omarchy.org/) that lists
+your **Claude Code chat history** and lets you **resume** any chat from the keyboard.
+
+- Chats are grouped by day (Today, Yesterday, the weekday, then the month), newest
+  first, with Claude's AI-generated title, the project folder and the number of prompts.
+- Every project that still has a resumable chat is a **tab**; the menu opens on the
+  tab of the focused terminal's folder.
+- A **preview** of the selected chat's last messages sits beside the list: your
+  messages in an accent bubble, Claude's in a soft warm one, with its markdown cleaned
+  into headings, lists, quotes, code boxes and tables, and LaTeX turned into readable
+  Unicode (`\hat\beta_0` → `β̂₀`).
+- Chats that are **running right now** are marked `● open`; resuming one **focuses
+  its window** (or its tmux pane) instead of starting a second `claude` on the same
+  transcript.
+- Searching marks the matching letters with a highlighter, ignoring accents and case.
+- Follows your Omarchy theme and language, like the rest of the shell.
+
+## Keys inside the menu
+
+| Key | Action |
+|---|---|
+| type | Filter by title, last prompt and folder (`@word` matches the folder only) |
+| `Tab` / `Shift+Tab` | Next / previous project tab |
+| `↑` / `↓`, `Ctrl+J` / `Ctrl+K`, `PgUp` / `PgDn` | Move the selection |
+| `Enter` / click | Resume the chat in a terminal in its folder, or focus it if open |
+| `Shift+Enter` / right click | Copy `cd <folder> && claude --resume <id>` |
+| `Ctrl+H` | Show or hide archived chats (transcript gone, can't be resumed) |
+| `Ctrl+R` | Reload |
+| `Esc` | Clear the search, or close |
+
+## Install
+
+```bash
+omarchy plugin add https://github.com/Cache21/omarchy-claude-history --enable
+omarchy bar put manuel-artia.claude-history --section right   # optional bar icon
+```
+
+Bind it to a key in `~/.config/hypr/bindings.lua`:
+
+```lua
+o.bind("SUPER + ALT + C", "Claude history", "omarchy-shell shell toggle manuel-artia.claude-history '{}'")
+```
+
+The payload can carry a search to open with: `'{"query":"omarchy"}'`.
+
+## How it works
+
+`bin/claude-history` does the reading; the QML only draws.
+
+- **list** — sessions from `~/.claude/history.jsonl` (one line per prompt), titled
+  from the `ai-title` / `custom-title` entries in each transcript under
+  `~/.claude/projects/`. A session without a transcript is *archived*. Running
+  sessions come from `~/.claude/sessions/<pid>.json`, checked against the process
+  start time so a recycled pid doesn't count.
+- **preview** — the last six user/assistant messages of a transcript, without tool
+  calls, slash-command echoes, reminders or compaction summaries, as plain blocks.
+- **resume** — focuses the running session's window (walking up to the terminal, or
+  through tmux to the client attached to its pane), or opens
+  `omarchy-launch-tui claude --resume <id>` in the chat's folder.
+- **context** — the focused terminal's folder, which picks the opening tab.
+
+Honors `CLAUDE_CONFIG_DIR`. Session ids are validated as UUIDs and passed as
+arguments, never through a shell. Everything from transcripts is shown as plain
+text, and the search highlight is drawn behind the text rather than as markup.
+
+## Tests
+
+```bash
+node tests/model.test.js     # filtering, tabs, day groups, highlight ranges, parsing
+bash tests/preview.test.sh   # markdown and LaTeX cleanup of the preview
+```
+
+## License
+
+MIT

@@ -1,0 +1,35 @@
+{
+  "tooltip": "Historial de Claude Code",
+  "placeholder": "Buscar chats… (@ para un proyecto)",
+  "count": {
+    "one": "%1 chat",
+    "other": "%1 chats"
+  },
+  "prompts": {
+    "one": "%1 mensaje",
+    "other": "%1 mensajes"
+  },
+  "archived": "archivado",
+  "loading": "Cargando…",
+  "empty": "Todavía no hay chats de Claude Code",
+  "noMatches": "Ningún chat coincide",
+  "note.copied": "Comando para retomar copiado",
+  "note.archived": "La transcripción de este chat ya no existe; no se puede retomar",
+  "running": "abierto",
+  "preview.empty": "No hay mensajes para mostrar",
+  "note.elsewhere": "Este chat está abierto, pero no encontré su ventana",
+  "note.failed": "No se pudo retomar este chat",
+  "tab.all": "Todos",
+  "day.today": "Hoy",
+  "day.yesterday": "Ayer",
+  "untitled": "Sin título",
+  "key.resume": "retomar",
+  "key.copy": "copiar",
+  "key.project": "proyecto",
+  "key.close": "cerrar",
+  "archived.show": {
+    "one": "%1 archivado",
+    "other": "%1 archivados"
+  },
+  "archived.hide": "ocultar archivados"
+}
