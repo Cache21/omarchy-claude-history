@@ -82,5 +82,11 @@
   "help.read.open": "Abrir el chat entero; Esc vuelve",
   "help.read.page": "En el lector: de a una página (también ↑ ↓, Espacio)",
   "help.read.ends": "En el lector: ir al primer o al último mensaje",
-  "you": "Vos"
+  "you": "Vos",
+  "picker.placeholder": "Ir al proyecto…",
+  "ago.now": "ahora",
+  "ago.min": "hace %1 min",
+  "ago.hour": "hace %1 h",
+  "ago.day": "hace %1 d",
+  "help.move.picker": "Elegir un proyecto escribiendo parte de su nombre"
 }

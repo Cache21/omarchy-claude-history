@@ -136,12 +136,16 @@ function projectTabs(sessions, showArchived) {
     if (!s.resumable || !s.project) continue
     if (seen[s.project] === undefined) {
       seen[s.project] = tabs.length
-      tabs.push({ project: s.project, label: projectLabel(s.projectShort || s.project), short: s.projectShort, count: 0 })
+      tabs.push({ project: s.project, label: projectLabel(s.projectShort || s.project), short: s.projectShort, count: 0, last: 0 })
     }
   }
   for (var j = 0; j < (sessions || []).length; j++) {
     var t = sessions[j]
-    if (seen[t.project] !== undefined && (showArchived || t.resumable)) tabs[seen[t.project]].count++
+    if (seen[t.project] !== undefined && (showArchived || t.resumable)) {
+      var tab = tabs[seen[t.project]]
+      tab.count++
+      if (t.last > tab.last) tab.last = t.last
+    }
   }
   return [{ project: "", label: "", short: "", count: total }].concat(tabs)
 }
@@ -412,5 +416,34 @@ function blockHtml(kind, body, lang, header, query, colors) {
 function plainOf(kind, body) {
   if (kind === "table") return String(body || "").split("\n").map(function(r) { return splitInline(r).plain.split("\t").join("  ·  ") }).join("\n")
   return (kind === "math" ? "ƒ  " : "") + (kind === "code" ? String(body || "") : splitInline(body).plain)
+}
+
+// ---- project picker (Ctrl+P) -------------------------------------------------
+// The tabs a picker query keeps, best first, as [{ index, tab }]. Folder names
+// starting with the query come first, then names containing it, then paths
+// containing it; each group keeps the tabs' order (most recent first). "All"
+// (index 0) is offered only while the query is empty.
+function pickProjects(tabs, query) {
+  var q = fold(query).replace(/^@/, "").trim()
+  var groups = [[], [], []]
+  for (var i = 0; i < (tabs || []).length; i++) {
+    var t = tabs[i]
+    if (i === 0) { if (!q) groups[0].push({ index: 0, tab: t }); continue }
+    if (!q) { groups[0].push({ index: i, tab: t }); continue }
+    var name = fold(t.label), path = fold(t.short || t.project)
+    if (name.indexOf(q) === 0) groups[0].push({ index: i, tab: t })
+    else if (name.indexOf(q) >= 0) groups[1].push({ index: i, tab: t })
+    else if (path.indexOf(q) >= 0) groups[2].push({ index: i, tab: t })
+  }
+  return groups[0].concat(groups[1], groups[2])
+}
+
+// How long ago, coarsely: { unit: "now" | "min" | "hour" | "day", n }.
+function ago(timestamp, now) {
+  var mins = Math.floor(Math.max(0, now - timestamp) / 60000)
+  if (mins < 1) return { unit: "now", n: 0 }
+  if (mins < 60) return { unit: "min", n: mins }
+  if (mins < 60 * 24) return { unit: "hour", n: Math.floor(mins / 60) }
+  return { unit: "day", n: Math.floor(mins / 1440) }
 }
 

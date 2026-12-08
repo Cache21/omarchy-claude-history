@@ -18,7 +18,8 @@
 // the chats whose messages contain the words, each with the matching passage,
 // and the preview opens on that message with the words highlighted.
 //
-// Opened over a terminal, it starts on that terminal's project tab.
+// Opened over a terminal, it starts on that terminal's project tab. Ctrl+P
+// opens a picker to jump to any project by typing part of its name.
 //
 // Lifecycle: the host calls open(payloadJson) after
 //   omarchy-shell shell toggle manuel-artia.claude-history '{}'
@@ -61,10 +62,60 @@ Item {
   // The shortcuts screen (F1).
   property bool helpOpen: false
 
+  // The project picker (Ctrl+P).
+  property bool pickerOpen: false
+  property string pickerQuery: ""
+  property int pickerIndex: 0
+  readonly property var pickerItems: root.pickerOpen ? Model.pickProjects(root.tabs, root.pickerQuery) : []
+
+  function openPicker() {
+    root.pickerQuery = ""
+    pickerInput.text = ""
+    root.pickerIndex = 0
+    // Start on the tab already shown, so Enter alone changes nothing.
+    var items = Model.pickProjects(root.tabs, "")
+    for (var i = 0; i < items.length; i++) if (items[i].index === root.tabIndex) root.pickerIndex = i
+    root.pickerOpen = true
+    Qt.callLater(function() { pickerInput.forceActiveFocus() })
+  }
+
+  function closePicker() {
+    root.pickerOpen = false
+    Qt.callLater(function() { searchInput.forceActiveFocus() })
+  }
+
+  function choosePicked(i) {
+    var item = root.pickerItems[i]
+    if (!item) return
+    root.tabIndex = item.index
+    root.selectedIndex = 0
+    root.closePicker()
+  }
+
+  function pickerKey(e) {
+    var ctrl = !!(e.modifiers & Qt.ControlModifier)
+    var key = e.key, n = root.pickerItems.length
+    if (key === Qt.Key_Escape || (ctrl && key === Qt.Key_P)) root.closePicker()
+    else if (key === Qt.Key_Down || key === Qt.Key_Tab || (ctrl && (key === Qt.Key_J || key === Qt.Key_N)))
+      root.pickerIndex = n ? (root.pickerIndex + 1) % n : 0
+    else if (key === Qt.Key_Up || key === Qt.Key_Backtab || (ctrl && key === Qt.Key_K))
+      root.pickerIndex = n ? (root.pickerIndex - 1 + n) % n : 0
+    else if (key === Qt.Key_Return || key === Qt.Key_Enter) root.choosePicked(root.pickerIndex)
+    else if (key === Qt.Key_F1) { root.closePicker(); root.helpOpen = true }
+    else return
+    e.accepted = true
+  }
+
+  function agoText(ts) {
+    if (!ts) return ""
+    var a = Model.ago(ts, root.now)
+    return a.unit === "now" ? strings.t("ago.now") : strings.t("ago." + a.unit).arg(Commons.I18n.formatNumber(a.n))
+  }
+
   // F1's screen: sections of [keys, what they do], as translation keys.
   readonly property var helpSections: [
     { title: "help.move", column: 0, items: [
-      ["↑ ↓", "help.move.arrows"], ["PgUp PgDn", "help.move.page"], ["Tab", "help.move.tab"], ["Click", "help.move.click"] ] },
+      ["↑ ↓", "help.move.arrows"], ["PgUp PgDn", "help.move.page"], ["Tab", "help.move.tab"], ["Ctrl P", "help.move.picker"], ["Click", "help.move.click"] ] },
     { title: "help.search", column: 0, items: [
       ["abc", "help.search.type"], ["@word", "help.search.folder"], ["Ctrl F", "help.search.deep"], ["Esc", "help.search.esc"] ] },
     { title: "help.chat", column: 1, items: [
@@ -197,7 +248,7 @@ Item {
     Qt.callLater(function() { searchInput.forceActiveFocus() })
     previewTimer.restart()
   }
-  function close() { root.renaming = false; root.readerOpen = false; root.helpOpen = false; root.opened = false }
+  function close() { root.renaming = false; root.readerOpen = false; root.helpOpen = false; root.pickerOpen = false; root.opened = false }
   function ping() { return "ok" }
 
   function applyContext() {
@@ -452,6 +503,8 @@ Item {
       root.startRename()
     } else if (ctrl && key === Qt.Key_S) {
       root.togglePin()
+    } else if (ctrl && key === Qt.Key_P) {
+      root.openPicker()
     } else if (ctrl && key === Qt.Key_O) {
       root.readTranscript()
     } else if (key === Qt.Key_Escape) {
@@ -462,7 +515,7 @@ Item {
       root.stepTab(shift || key === Qt.Key_Backtab ? -1 : 1)
     } else if (key === Qt.Key_Down || (ctrl && (key === Qt.Key_J || key === Qt.Key_N))) {
       root.move(1)
-    } else if (key === Qt.Key_Up || (ctrl && (key === Qt.Key_K || key === Qt.Key_P))) {
+    } else if (key === Qt.Key_Up || (ctrl && key === Qt.Key_K)) {
       root.move(-1)
     } else if (key === Qt.Key_PageDown) {
       root.move(8)
@@ -603,6 +656,211 @@ Item {
       radius: Style.cornerRadius
 
       MouseArea { anchors.fill: parent; onClicked: {} }
+
+      // ---- Ctrl+P: the project picker, over the list ----
+      MouseArea {
+        anchors.fill: parent
+        z: 19
+        visible: root.pickerOpen
+        onClicked: root.closePicker()
+      }
+
+      Rectangle {
+        anchors.fill: parent
+        z: 19
+        visible: root.pickerOpen
+        radius: Style.cornerRadius
+        color: Qt.rgba(Color.menu.background.r, Color.menu.background.g, Color.menu.background.b, 0.6)
+      }
+
+      Rectangle {
+        id: picker
+        z: 20
+        visible: root.pickerOpen
+        width: Math.min(parent.width - root.pad * 2, Style.space(520))
+        height: pickerColumn.implicitHeight + Style.space(12) * 2
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: root.pad + Style.space(30)
+        radius: Style.cornerRadius
+        color: Color.menu.background
+        border.width: Math.max(1, Style.spacing.hairline)
+        border.color: Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.55)
+
+        MouseArea { anchors.fill: parent; onClicked: {} }
+
+        Column {
+          id: pickerColumn
+          x: Style.space(12)
+          y: Style.space(12)
+          width: parent.width - Style.space(24)
+          spacing: Style.space(6)
+
+          Item {
+            width: parent.width
+            height: root.headerH - Style.space(16)
+
+            Text {
+              id: pickerIcon
+              anchors.left: parent.left
+              anchors.leftMargin: Style.space(4)
+              anchors.verticalCenter: parent.verticalCenter
+              textFormat: Text.PlainText
+              text: "󰉋"
+              color: root.accent
+              font.family: Style.font.family
+              font.pixelSize: Style.font.body
+            }
+
+            TextInput {
+              id: pickerInput
+              anchors.left: pickerIcon.right
+              anchors.leftMargin: Style.space(10)
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              color: Color.menu.text
+              selectionColor: root.accent
+              font.family: Style.font.family
+              font.pixelSize: Style.font.body
+              clip: true
+              Keys.priority: Keys.BeforeItem
+              Keys.onPressed: function(e) { root.pickerKey(e) }
+              onTextChanged: { root.pickerQuery = text; root.pickerIndex = 0 }
+
+              Text {
+                visible: pickerInput.text.length === 0
+                anchors.verticalCenter: parent.verticalCenter
+                textFormat: Text.PlainText
+                text: strings.t("picker.placeholder")
+                color: Color.menu.text
+                opacity: 0.35
+                font: pickerInput.font
+              }
+            }
+
+            Rectangle {
+              anchors.bottom: parent.bottom
+              width: parent.width
+              height: Math.max(2, Style.spacing.hairline * 2)
+              radius: height / 2
+              color: root.accent
+              opacity: pickerInput.text.length > 0 ? 0.85 : 0.3
+            }
+          }
+
+          ListView {
+            id: pickerList
+            width: parent.width
+            height: Math.min(contentHeight, Style.space(40) * 9)
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            model: root.pickerItems
+            currentIndex: root.pickerIndex
+            onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
+
+            delegate: Rectangle {
+              id: pickRow
+              required property var modelData
+              required property int index
+              readonly property bool current: index === root.pickerIndex
+              readonly property bool shownNow: modelData.index === root.tabIndex
+              width: pickerList.width
+              height: Style.space(40)
+              radius: Style.cornerRadius
+              color: current ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.16) : "transparent"
+
+              Rectangle {
+                visible: pickRow.current
+                width: Style.space(3)
+                height: parent.height - Style.space(12)
+                anchors.verticalCenter: parent.verticalCenter
+                radius: width / 2
+                color: root.accent
+              }
+
+              Column {
+                anchors.left: parent.left
+                anchors.leftMargin: Style.space(14)
+                anchors.right: pickMeta.left
+                anchors.rightMargin: Style.space(12)
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Style.space(1)
+
+                Text {
+                  width: parent.width
+                  textFormat: Text.PlainText
+                  elide: Text.ElideRight
+                  text: pickRow.modelData.index === 0 ? strings.t("tab.all") : pickRow.modelData.tab.label
+                  color: pickRow.current ? root.accent : Color.menu.text
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.bodySmall
+                  font.bold: pickRow.shownNow
+                }
+
+                Text {
+                  visible: pickRow.modelData.index !== 0
+                  width: parent.width
+                  textFormat: Text.PlainText
+                  elide: Text.ElideMiddle
+                  text: pickRow.modelData.tab.short || ""
+                  color: Color.menu.text
+                  opacity: 0.4
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.caption
+                }
+              }
+
+              Row {
+                id: pickMeta
+                anchors.right: parent.right
+                anchors.rightMargin: Style.space(10)
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Style.space(12)
+
+                Text {
+                  anchors.verticalCenter: parent.verticalCenter
+                  textFormat: Text.PlainText
+                  text: root.agoText(pickRow.modelData.tab.last)
+                  color: Color.menu.text
+                  opacity: 0.4
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.caption
+                }
+
+                Text {
+                  anchors.verticalCenter: parent.verticalCenter
+                  textFormat: Text.PlainText
+                  text: strings.tn("count", pickRow.modelData.tab.count).arg(Commons.I18n.formatNumber(pickRow.modelData.tab.count))
+                  color: Color.menu.text
+                  opacity: 0.6
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.caption
+                }
+              }
+
+              MouseArea {
+                anchors.fill: parent
+                hoverEnabled: true
+                onEntered: root.pickerIndex = pickRow.index
+                onClicked: root.choosePicked(pickRow.index)
+              }
+            }
+          }
+
+          Text {
+            visible: root.pickerItems.length === 0
+            width: parent.width
+            height: Style.space(40)
+            verticalAlignment: Text.AlignVCenter
+            horizontalAlignment: Text.AlignHCenter
+            textFormat: Text.PlainText
+            text: strings.t("noMatches")
+            color: Color.menu.text
+            opacity: 0.4
+            font.family: Style.font.family
+            font.pixelSize: Style.font.bodySmall
+          }
+        }
+      }
 
       // ---- F1: every shortcut, in two columns of short sections ----
       Item {

@@ -1,7 +1,7 @@
 // node tests/model.test.js
 const fs = require("fs"), path = require("path"), assert = require("assert")
 const src = fs.readFileSync(path.join(__dirname, "..", "Model.js"), "utf8").replace(".pragma library", "")
-const M = new Function(src + "; return { parseSessions, filterSessions, moveSelection, fold, dayGroup, buildRows, rowIndexOf, isUntitled, matchRanges, payloadQuery, projectTabs, projectLabel, stepTab, projectForFolder, parsePreview, textQuery, parseHits, highlightHtml, cleanTitle, withSession }")()
+const M = new Function(src + "; return { parseSessions, filterSessions, moveSelection, fold, dayGroup, buildRows, rowIndexOf, isUntitled, matchRanges, payloadQuery, projectTabs, projectLabel, stepTab, projectForFolder, parsePreview, textQuery, parseHits, highlightHtml, cleanTitle, withSession, pickProjects, ago, blockHtml, splitInline, plainOf }")()
 
 const id = "ce6e7f12-d1cc-4286-a396-56b3ba86c57f"
 const rows = M.parseSessions(JSON.stringify([
@@ -101,6 +101,23 @@ console.log("ok")
   assert.strictEqual(ren[0].title, "Renamed")
   assert.ok(ren[0].haystack.indexOf("renamed") >= 0, "search text follows the title")
   assert.strictEqual(ss[0].title, "Newest", "original untouched")
+}
+{
+  const tabs = [{ project: "", label: "", short: "", count: 9 },
+    { project: "/h/Work", label: "Work", short: "~/Work", count: 3, last: 5 },
+    { project: "/h/x/notes-obsidian", label: "notes-obsidian", short: "~/x/notes-obsidian", count: 2, last: 4 },
+    { project: "/h/Downloads", label: "Downloads", short: "~/Downloads", count: 1, last: 3 }]
+  const ids = q => M.pickProjects(tabs, q).map(x => x.index)
+  assert.deepStrictEqual(ids(""), [0, 1, 2, 3])
+  assert.deepStrictEqual(ids("o"), [1, 2, 3])        // all contain it: recency order kept
+  assert.deepStrictEqual(ids("d"), [3, 2])           // prefix before contains
+  assert.deepStrictEqual(ids("@do"), [3])
+  assert.deepStrictEqual(ids("x/"), [2])            // path match last
+  assert.deepStrictEqual(ids("zzz"), [])
+  assert.deepStrictEqual(M.ago(0, 3 * 3600000), { unit: "hour", n: 3 })
+  assert.deepStrictEqual(M.ago(0, 30000), { unit: "now", n: 0 })
+  const pt = M.projectTabs([{ project: "/a", projectShort: "~/a", resumable: true, last: 7 }, { project: "/a", projectShort: "~/a", resumable: true, last: 9 }], false)
+  assert.strictEqual(pt[1].last, 9)
 }
 console.log("extra tests ok")
 

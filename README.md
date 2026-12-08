@@ -30,6 +30,8 @@ your **Claude Code chat history** and lets you **resume** any chat from the keyb
   `/rename` writes, and **pin** chats to the top (`Ctrl+S`).
 - Messages keep their **bold**, *italics* and `inline code`; code blocks show their
   language with comments and strings tinted, and tables are drawn as tables.
+- Jump to any project with `Ctrl+P`: type part of its name, `↵` to go. Tabs are ordered
+  by last activity, and the menu opens on the project of the terminal you were in.
 - Scroll the preview (`Ctrl+↑/↓`) or open the **whole conversation** in the reader
   (`Ctrl+O`): the same bubbles across the card, opened on the newest message, or on
   the one a message search found.
@@ -44,6 +46,7 @@ The menu keeps its shortcuts out of sight: press `F1` for a screen with all of t
 | type | Filter by title, last prompt and folder (`@word` matches the folder only) |
 | `Ctrl+F` | Switch between searching titles and searching inside the messages (3+ letters) |
 | `Tab` / `Shift+Tab` | Next / previous project tab |
+| `Ctrl+P` | Pick a project by typing part of its name (most recent first) |
 | `↑` / `↓`, `Ctrl+J` / `Ctrl+K`, `PgUp` / `PgDn` | Move the selection |
 | `Enter` / click | Resume the chat in a terminal in its folder, or focus it if open |
 | `Shift+Enter` / right click | Copy `cd <folder> && claude --resume <id>` |
