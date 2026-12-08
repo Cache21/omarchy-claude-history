@@ -124,7 +124,9 @@ Item {
     0.251 * 0.6 + Commons.Color.warning.b * 0.4, 1)
 
   readonly property int pad: Style.spacing.panelPadding
-  readonly property int rowH: Math.max(Style.space(50), Style.font.body + Style.font.caption + Style.space(20))
+  // Chat titles a touch above body size, so they lead their row.
+  readonly property int titleSize: Math.round(Style.font.body * 1.1)
+  readonly property int rowH: Math.max(Style.space(50), titleSize + Style.font.caption + Style.space(20))
   readonly property int groupH: Style.font.caption + Style.space(16)
   readonly property int headerH: Math.max(Style.space(34), Style.font.subtitle + Style.space(18))
   readonly property int tabsH: Style.font.bodySmall + Style.space(18)
@@ -877,7 +879,7 @@ Item {
                         color: row.current ? root.accent : Color.menu.text
                         opacity: row.untitled ? 0.55 : row.session && row.session.resumable ? 1 : 0.55
                         font.family: Style.font.family
-                        font.pixelSize: Style.font.body
+                        font.pixelSize: root.titleSize
                         font.italic: row.untitled
                       }
                     }
