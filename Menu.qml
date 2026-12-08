@@ -62,6 +62,9 @@ Item {
   // The shortcuts screen (F1).
   property bool helpOpen: false
 
+  // Alt held: each of the first nine tabs shows the number that jumps to it.
+  property bool altHeld: false
+
   // The project picker (Ctrl+P).
   property bool pickerOpen: false
   property string pickerQuery: ""
@@ -115,7 +118,7 @@ Item {
   // F1's screen: sections of [keys, what they do], as translation keys.
   readonly property var helpSections: [
     { title: "help.move", column: 0, items: [
-      ["↑ ↓", "help.move.arrows"], ["PgUp PgDn", "help.move.page"], ["Tab", "help.move.tab"], ["Ctrl P", "help.move.picker"], ["Click", "help.move.click"] ] },
+      ["↑ ↓", "help.move.arrows"], ["PgUp PgDn", "help.move.page"], ["Tab", "help.move.tab"], ["Alt 1-9", "help.move.alt"], ["Ctrl P", "help.move.picker"], ["Click", "help.move.click"] ] },
     { title: "help.search", column: 0, items: [
       ["abc", "help.search.type"], ["@word", "help.search.folder"], ["Ctrl F", "help.search.deep"], ["Esc", "help.search.esc"] ] },
     { title: "help.chat", column: 1, items: [
@@ -248,7 +251,7 @@ Item {
     Qt.callLater(function() { searchInput.forceActiveFocus() })
     previewTimer.restart()
   }
-  function close() { root.renaming = false; root.readerOpen = false; root.helpOpen = false; root.pickerOpen = false; root.opened = false }
+  function close() { root.altHeld = false; root.renaming = false; root.readerOpen = false; root.helpOpen = false; root.pickerOpen = false; root.opened = false }
   function ping() { return "ok" }
 
   function applyContext() {
@@ -484,6 +487,15 @@ Item {
   }
 
   function handleKey(e) {
+    if (e.key === Qt.Key_Alt || e.key === Qt.Key_AltGr) { root.altHeld = true; return }
+    // Alt+1 … Alt+9: straight to that tab ("All" is 1).
+    if ((e.modifiers & Qt.AltModifier) && e.key >= Qt.Key_1 && e.key <= Qt.Key_9
+        && !root.helpOpen && !root.readerOpen && !root.renaming) {
+      var n = e.key - Qt.Key_1
+      if (n < root.tabs.length) root.tabIndex = n
+      e.accepted = true
+      return
+    }
     if (e.key === Qt.Key_F1) { root.helpOpen = !root.helpOpen; e.accepted = true; return }
     if (root.helpOpen) {
       // Anything else is swallowed; Esc goes back to where F1 was pressed.
@@ -1302,6 +1314,8 @@ Item {
               KeyNavigation.backtab: searchInput
               Keys.priority: Keys.BeforeItem
               Keys.onPressed: function(e) { root.handleKey(e) }
+              Keys.onReleased: function(e) { if (e.key === Qt.Key_Alt || e.key === Qt.Key_AltGr || !(e.modifiers & Qt.AltModifier)) root.altHeld = false }
+              onActiveFocusChanged: if (!activeFocus) root.altHeld = false
               onTextChanged: if (text !== root.query) root.query = text
             }
           }
@@ -1344,6 +1358,15 @@ Item {
                   anchors.centerIn: parent
                   anchors.verticalCenterOffset: -Style.space(1)
                   spacing: Style.space(6)
+
+                  // While Alt is held, the number that jumps here.
+                  KeyHint {
+                    visible: root.altHeld && tab.index < 9
+                    anchors.verticalCenter: tabName.verticalCenter
+                    keys: String(tab.index + 1)
+                    label: ""
+                    spacing: 0
+                  }
 
                   Text {
                     id: tabName

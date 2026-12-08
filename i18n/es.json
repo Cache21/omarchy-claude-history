@@ -88,5 +88,6 @@
   "ago.min": "hace %1 min",
   "ago.hour": "hace %1 h",
   "ago.day": "hace %1 d",
-  "help.move.picker": "Elegir un proyecto escribiendo parte de su nombre"
+  "help.move.picker": "Elegir un proyecto escribiendo parte de su nombre",
+  "help.move.alt": "Saltar a esa pestaña; mantené Alt para ver los números"
 }

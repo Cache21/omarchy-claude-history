@@ -88,5 +88,6 @@
   "ago.min": "%1 min ago",
   "ago.hour": "%1 h ago",
   "ago.day": "%1 d ago",
-  "help.move.picker": "Pick a project by typing part of its name"
+  "help.move.picker": "Pick a project by typing part of its name",
+  "help.move.alt": "Jump to that tab; hold Alt to see the numbers"
 }
