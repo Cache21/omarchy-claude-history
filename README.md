@@ -7,9 +7,9 @@
 A centered overlay menu for the [Omarchy shell](https://omarchy.org/) that lists
 your **Claude Code chat history** and lets you **resume** any chat from the keyboard.
 
-![Demo: browsing, previewing, searching and resuming Claude Code chats](docs/demo.gif)
+![Opening the menu over a terminal, browsing chats with their preview, filtering by typing and resuming one](docs/gifs/overview.gif)
 
-<sub>Every chat in the demo is made up. Full-quality video: [docs/demo.mp4](https://github.com/Cache21/omarchy-claude-history/raw/main/docs/demo.mp4).</sub>
+<sub>Every chat, project and message in these GIFs is made up.</sub>
 
 - Chats are grouped by day (Today, Yesterday, the weekday, then the month), newest
   first, with Claude's AI-generated title, the project folder and the number of prompts.
@@ -37,9 +37,41 @@ your **Claude Code chat history** and lets you **resume** any chat from the keyb
   the one a message search found.
 - Follows your Omarchy theme and language, like the rest of the shell.
 
+## A closer look
+
+### Search inside the messages
+
+`Ctrl+F`, then a few words: each chat shows the passage it matched, the preview opens
+on that message, and `Ctrl+O` reads the whole chat from there.
+
+![Searching the messages for "close handshake", moving between the two matching chats and opening one at the match](docs/gifs/message-search.gif)
+
+### Read a whole chat
+
+`Ctrl+O` opens the selected chat across the card, with its formatting, who said what
+and when. Arrows and `PgUp`/`PgDn` scroll, `Home`/`End` jump, `Esc` goes back.
+
+![Reading a whole chat: code with its language, a table, scrolling and jumping to the end](docs/gifs/reader.gif)
+
+### Move between projects
+
+Hold `Alt` to number the tabs and press a number to jump; `Ctrl+P` picks a project by
+name; `Tab` steps through them; `@word` filters by folder from any tab.
+
+![Jumping to a project tab with Alt+3, picking one with Ctrl+P, stepping with Tab and filtering with @dot](docs/gifs/projects.gif)
+
+### Pin and rename
+
+`Ctrl+S` pins a chat to the top; `Ctrl+E` renames it, and Claude Code sees the new
+name too.
+
+![Pinning a chat under the gold PINNED header, then renaming an untitled chat](docs/gifs/organize.gif)
+
 ## Keys inside the menu
 
 The menu keeps its shortcuts out of sight: press `F1` for a screen with all of them.
+
+![Pressing F1 to show every shortcut, and F1 again to go back](docs/gifs/shortcuts.gif)
 
 | Key | Action |
 |---|---|
