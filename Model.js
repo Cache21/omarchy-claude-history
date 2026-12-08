@@ -176,19 +176,23 @@ function projectForFolder(projects, folder, home) {
 // [{ role: "user" | "assistant", blocks: [{ t, x }] }], t one of BLOCK_KINDS.
 var BLOCK_KINDS = ["p", "h", "li", "q", "code", "math", "table"]
 
-function parsePreview(text) {
+// The reader asks for more: parsePreview(text, 2000, 300, 20000).
+function parsePreview(text, maxMessages, maxBlocks, maxChars) {
+  maxMessages = maxMessages || 20
+  maxBlocks = maxBlocks || 12
+  maxChars = maxChars || 1000
   var data
   try { data = JSON.parse(String(text || "")) } catch (e) { return [] }
   if (!Array.isArray(data)) return []
   var out = []
-  for (var i = Math.max(0, data.length - 20); i < data.length; i++) {
+  for (var i = Math.max(0, data.length - maxMessages); i < data.length; i++) {
     var m = data[i]
     if (!m || (m.role !== "user" && m.role !== "assistant") || !Array.isArray(m.blocks)) continue
     var blocks = []
-    for (var j = 0; j < m.blocks.length && blocks.length < 12; j++) {
+    for (var j = 0; j < m.blocks.length && blocks.length < maxBlocks; j++) {
       var b = m.blocks[j]
       if (!b || BLOCK_KINDS.indexOf(b.t) < 0) continue
-      var x = String(b.x || "").slice(0, 1000)
+      var x = String(b.x || "").slice(0, maxChars)
       if (x) blocks.push({ t: b.t, x: x })
     }
     if (blocks.length) out.push({ role: m.role, hit: m.hit === true, blocks: blocks })

@@ -11,7 +11,8 @@
 // transcript is gone, Escape clears the search and then closes.
 //
 // Ctrl+E renames the selected chat, Ctrl+S pins it to the top, Ctrl+Up/Down
-// scroll its preview and Ctrl+O opens its whole transcript in a pager.
+// scroll its preview and Ctrl+O opens the whole chat in the reader: the same
+// bubbles across the card, scrolled with the arrows, Esc back to the list.
 //
 // Ctrl+F switches the field to a search inside the messages: the list holds
 // the chats whose messages contain the words, each with the matching passage,
@@ -56,6 +57,12 @@ Item {
   property bool renaming: false
   // A chat to keep selected after it moves (pinning sends it to the top).
   property string pendingSelectId: ""
+
+  // The reader (Ctrl+O): the whole selected chat across the card.
+  property bool readerOpen: false
+  property var readerData: null
+  property var readerSession: null
+  property string readerQuery: ""
 
   // Search inside the messages (Ctrl+F) instead of titles and prompts.
   property bool deep: false
@@ -174,7 +181,7 @@ Item {
     Qt.callLater(function() { searchInput.forceActiveFocus() })
     previewTimer.restart()
   }
-  function close() { root.renaming = false; root.opened = false }
+  function close() { root.renaming = false; root.readerOpen = false; root.opened = false }
   function ping() { return "ok" }
 
   function applyContext() {
@@ -286,10 +293,56 @@ Item {
 
   function readTranscript() {
     var s = root.selected
-    if (!s) return
+    if (!s || readerProc.running) return
     if (!s.resumable) { root.flash(strings.t("note.archived")); return }
-    Quickshell.execDetached([root.scriptPath, "read", s.id])
-    root.close()
+    var q = root.deep && root.hitsCurrent ? root.textQuery : ""
+    root.readerSession = s
+    root.readerQuery = q
+    root.readerData = null
+    root.readerOpen = true
+    readerProc.command = q ? [root.scriptPath, "full", s.id, q] : [root.scriptPath, "full", s.id]
+    readerProc.running = true
+  }
+
+  // Opens on the message a search landed on, else on the newest.
+  function landReader() {
+    readerGlide.stop()
+    var data = root.readerData || []
+    for (var i = 0; i < data.length; i++)
+      if (data[i].hit) {
+        readerList.positionViewAtIndex(i, ListView.Beginning)
+        readerList.contentY = Math.max(readerList.originY, readerList.contentY - Style.space(24))
+        return
+      }
+    readerList.positionViewAtEnd()
+  }
+
+  function scrollReader(delta) {
+    var top = readerList.originY
+    var max = top + Math.max(0, readerList.contentHeight - readerList.height)
+    var from = readerGlide.running ? readerGlide.to : readerList.contentY
+    var to = Math.max(top, Math.min(max, from + delta))
+    readerGlide.stop()
+    if (Math.abs(to - readerList.contentY) < 1) return
+    readerGlide.from = readerList.contentY
+    readerGlide.to = to
+    readerGlide.start()
+  }
+
+  function readerKey(e) {
+    var ctrl = !!(e.modifiers & Qt.ControlModifier)
+    var key = e.key
+    var line = Style.space(60), page = readerList.height * 0.85
+    if (key === Qt.Key_Escape || (ctrl && key === Qt.Key_O)) root.readerOpen = false
+    else if (key === Qt.Key_Down || (ctrl && (key === Qt.Key_J || key === Qt.Key_N))) root.scrollReader(line)
+    else if (key === Qt.Key_Up || (ctrl && (key === Qt.Key_K || key === Qt.Key_P))) root.scrollReader(-line)
+    else if (key === Qt.Key_PageDown || key === Qt.Key_Space) root.scrollReader(page)
+    else if (key === Qt.Key_PageUp) root.scrollReader(-page)
+    else if (key === Qt.Key_Home) { readerGlide.stop(); readerList.positionViewAtBeginning() }
+    else if (key === Qt.Key_End) { readerGlide.stop(); readerList.positionViewAtEnd() }
+    else if (key === Qt.Key_Return || key === Qt.Key_Enter) { root.readerOpen = false; root.resume(root.readerSession) }
+    // Anything else is swallowed so it doesn't type into the hidden search.
+    e.accepted = true
   }
 
   function flash(text) {
@@ -356,6 +409,7 @@ Item {
   }
 
   function handleKey(e) {
+    if (root.readerOpen) { root.readerKey(e); return }
     var ctrl = !!(e.modifiers & Qt.ControlModifier)
     var shift = !!(e.modifiers & Qt.ShiftModifier)
     var key = e.key
@@ -449,6 +503,15 @@ Item {
   }
 
   Process {
+    id: readerProc
+    stdout: StdioCollector { id: readerOut }
+    onExited: function(code) {
+      root.readerData = code === 0 ? Model.parsePreview(readerOut.text, 2000, 300, 20000) : []
+      Qt.callLater(root.landReader)
+    }
+  }
+
+  Process {
     id: searchProc
     property string q: ""
     stdout: StdioCollector { id: searchOut }
@@ -510,7 +573,155 @@ Item {
 
       MouseArea { anchors.fill: parent; onClicked: {} }
 
+      // ---- reader: the whole chat, in the preview's bubbles ----
+      Item {
+        id: reader
+        visible: root.readerOpen
+        anchors.fill: parent
+        anchors.margins: root.pad
+        readonly property real column: Math.min(width, Style.space(820))
+
+        Column {
+          id: readerHeader
+          anchors.horizontalCenter: parent.horizontalCenter
+          width: reader.column
+          spacing: Style.space(4)
+
+          Item {
+            width: parent.width
+            height: root.headerH - Style.space(14)
+
+            Text {
+              anchors.left: parent.left
+              anchors.right: readerPill.left
+              anchors.rightMargin: Style.space(10)
+              anchors.bottom: parent.bottom
+              textFormat: Text.PlainText
+              elide: Text.ElideRight
+              text: !root.readerSession ? ""
+                : Model.isUntitled(root.readerSession) ? strings.t("untitled") : root.readerSession.title
+              color: Color.menu.text
+              font.family: Style.font.family
+              font.pixelSize: Style.font.subtitle
+              font.bold: true
+            }
+
+            StatusPill {
+              id: readerPill
+              visible: root.readerSession !== null && root.readerSession.running
+              width: visible ? implicitWidth : 0
+              anchors.right: parent.right
+              anchors.bottom: parent.bottom
+              text: strings.t("running")
+              tone: root.accent
+            }
+          }
+
+          Text {
+            width: parent.width
+            textFormat: Text.PlainText
+            elide: Text.ElideMiddle
+            text: !root.readerSession ? ""
+              : [root.readerSession.projectShort,
+                 root.capitalized(new Date(root.readerSession.last).toLocaleString(root.labelLocale, "dddd d MMM, HH:mm")),
+                 strings.tn("messages", (root.readerData || []).length).arg(Commons.I18n.formatNumber((root.readerData || []).length))].join("  ·  ")
+            color: Color.menu.text
+            opacity: 0.45
+            font.family: Style.font.family
+            font.pixelSize: Style.font.caption
+          }
+        }
+
+        Rectangle {
+          id: readerRule
+          anchors.top: readerHeader.bottom
+          anchors.topMargin: Style.space(14)
+          anchors.horizontalCenter: parent.horizontalCenter
+          width: reader.column
+          height: Style.spacing.hairline
+          color: Color.menu.text
+          opacity: 0.12
+        }
+
+        ListView {
+          id: readerList
+          anchors.top: readerRule.bottom
+          anchors.bottom: readerHints.top
+          anchors.bottomMargin: Style.space(8)
+          anchors.horizontalCenter: parent.horizontalCenter
+          width: reader.column
+          clip: true
+          spacing: Style.space(14)
+          boundsBehavior: Flickable.StopAtBounds
+          model: root.readerData || []
+          header: Item { width: 1; height: Style.space(14) }
+          footer: Item { width: 1; height: Style.space(6) }
+          onMovementStarted: readerGlide.stop()
+
+          delegate: ChatBubble {
+            required property var modelData
+            width: readerList.width
+            message: modelData
+            full: true
+            claudeTone: root.claudeTone
+            query: root.readerQuery
+            markColor: root.markHex
+          }
+
+          NumberAnimation {
+            id: readerGlide
+            target: readerList
+            property: "contentY"
+            duration: Style.duration(180)
+            easing.type: Easing.OutCubic
+          }
+        }
+
+        EdgeFade {
+          anchors.top: readerList.top
+          anchors.horizontalCenter: parent.horizontalCenter
+          width: reader.column
+          height: Style.space(28)
+          visible: !readerList.atYBeginning
+        }
+
+        EdgeFade {
+          reversed: true
+          anchors.bottom: readerList.bottom
+          anchors.horizontalCenter: parent.horizontalCenter
+          width: reader.column
+          height: Style.space(20)
+          visible: !readerList.atYEnd
+        }
+
+        Text {
+          anchors.centerIn: readerList
+          visible: !root.readerData || root.readerData.length === 0
+          textFormat: Text.PlainText
+          text: root.readerData === null ? strings.t("loading") : strings.t("preview.empty")
+          color: Color.menu.text
+          opacity: 0.4
+          font.family: Style.font.family
+          font.pixelSize: Style.font.bodySmall
+        }
+
+        Row {
+          id: readerHints
+          anchors.bottom: parent.bottom
+          anchors.horizontalCenter: parent.horizontalCenter
+          height: root.hintH
+          spacing: Style.space(16)
+
+          KeyHint { anchors.verticalCenter: parent.verticalCenter; keys: "↑↓"; label: strings.t("key.scroll") }
+          KeyHint { anchors.verticalCenter: parent.verticalCenter; keys: "PgUp PgDn"; label: strings.t("key.page") }
+          KeyHint { anchors.verticalCenter: parent.verticalCenter; keys: "Home End"; label: strings.t("key.ends") }
+          KeyHint { anchors.verticalCenter: parent.verticalCenter; keys: "↵"; label: strings.t("key.resume") }
+          KeyHint { anchors.verticalCenter: parent.verticalCenter; keys: "Esc"; label: strings.t("key.back") }
+        }
+      }
+
       Row {
+        visible: !root.readerOpen
         anchors.fill: parent
         anchors.margins: root.pad
         spacing: root.pad
@@ -1141,51 +1352,13 @@ Item {
               Repeater {
                 model: root.preview || []
 
-                Item {
-                  id: msg
+                ChatBubble {
                   required property var modelData
-                  readonly property bool mine: modelData.role === "user"
-                  readonly property bool isHit: modelData.hit === true
-                  readonly property real bubblePad: Style.space(10)
                   width: previewColumn.width
-                  height: bubble.height
-
-                  Rectangle {
-                    id: bubble
-                    readonly property color tone: msg.mine ? Commons.Color.accent : root.claudeTone
-                    anchors.right: msg.mine ? parent.right : undefined
-                    anchors.left: msg.mine ? undefined : parent.left
-                    width: blocksColumn.implicitWidth + msg.bubblePad * 2
-                    height: blocksColumn.implicitHeight + msg.bubblePad * 2
-                    radius: Style.cornerRadius
-                    color: Qt.rgba(tone.r, tone.g, tone.b, msg.mine ? 0.16 : 0.09)
-                    // The message a deep search landed on is outlined in the highlighter's color.
-                    border.width: msg.isHit ? Math.max(2, Style.spacing.hairline * 2) : Style.spacing.hairline
-                    border.color: msg.isHit ? Commons.Color.warning
-                      : Qt.rgba(tone.r, tone.g, tone.b, msg.mine ? 0.35 : 0.22)
-
-                    Column {
-                      id: blocksColumn
-                      x: msg.bubblePad
-                      y: msg.bubblePad
-                      spacing: Style.space(6)
-
-                      Repeater {
-                        model: msg.modelData.blocks
-
-                        PreviewBlock {
-                          required property var modelData
-                          kind: modelData.t
-                          body: modelData.x
-                          query: root.previewQuery
-                          markColor: root.markHex
-                          fit: true
-                          // Yours narrower, so the two sides stay apart.
-                          maxWidth: msg.width * (msg.mine ? 0.82 : 0.92) - msg.bubblePad * 2
-                        }
-                      }
-                    }
-                  }
+                  message: modelData
+                  claudeTone: root.claudeTone
+                  query: root.previewQuery
+                  markColor: root.markHex
                 }
               }
             }

@@ -10,6 +10,7 @@
 #   claude-history rename <id> <title> give a session a title of your own
 #   claude-history pin <id>           pin or unpin a session (kept by this plugin)
 #   claude-history search <query>     JSON {id: snippet}: sessions whose messages contain every word
+#   claude-history full <id> [q]      JSON: the whole conversation, for the in-menu reader
 #   claude-history transcript <id>    the whole conversation as plain text
 #   claude-history read <id>          open the transcript in a pager, in a terminal
 #
@@ -262,7 +263,7 @@ def fold(t):
 
 WORDS = [w for w in fold(QUERY).split() if not w.startswith("@")]
 FOCUS = max(WORDS, key=len) if WORDS else ""
-MAX_MESSAGES, MAX_BLOCKS, MAX_CHARS = (16, 10, 900) if MODE == "preview" else (10**9, 10**9, 10**9)
+MAX_MESSAGES, MAX_BLOCKS, MAX_CHARS = {"preview": (16, 10, 900), "full": (2000, 300, 20000)}.get(MODE, (10**9, 10**9, 10**9))
 
 GREEK = {n: c for n, c in zip(
     "alpha beta gamma delta epsilon varepsilon zeta eta theta vartheta iota kappa lambda mu nu xi pi rho sigma tau upsilon phi varphi chi psi omega Gamma Delta Theta Lambda Xi Pi Sigma Phi Psi Omega".split(),
@@ -420,7 +421,17 @@ with open(sys.argv[1], encoding="utf-8", errors="replace") as f:
             msgs.append({"role": role, "text": text})
         if len(msgs) > 4 * MAX_MESSAGES and not WORDS:
             msgs = msgs[-MAX_MESSAGES:]
-if MODE == "preview":
+if MODE == "full":
+    # Every message, the first one holding the query marked.
+    hit = -1
+    if WORDS:
+        for k, m in enumerate(msgs):
+            if all(w in fold(" ".join(m["text"].split())) for w in WORDS):
+                hit = k
+                break
+    json.dump([{"role": m["role"], "hit": k == hit, "blocks": blocks_of(m["text"])}
+               for k, m in enumerate(msgs)][-MAX_MESSAGES:], sys.stdout, ensure_ascii=False)
+elif MODE == "preview":
     # With a query: the first message holding every word, a few on each side.
     hit = -1
     if WORDS:
@@ -455,6 +466,14 @@ else:
             else:
                 out.write(x + "\n\n")
 PY
+}
+
+cmd_full() {
+  local id=${1:-} query=${2:-} f
+  valid_id "$id" || { echo "invalid session id" >&2; exit 2; }
+  f=$(compgen -G "$CLAUDE_DIR/projects/*/$id.jsonl" | head -n1) || true
+  [[ -n $f ]] || { echo '[]'; exit 0; }
+  transcript_py "$f" full "$query"
 }
 
 cmd_transcript() {
@@ -609,7 +628,8 @@ case ${1:-} in
   rename) shift; cmd_rename "$@" ;;
   pin) shift; cmd_pin "$@" ;;
   search) shift; cmd_search "$@" ;;
+  full) shift; cmd_full "$@" ;;
   transcript) shift; cmd_transcript "$@" ;;
   read) shift; cmd_read "$@" ;;
-  *) echo "usage: claude-history list | resume <id> <dir> | copy <id> <dir> | preview <id> | context | rename <id> <title> | pin <id> | search <query> | transcript <id> | read <id>" >&2; exit 2 ;;
+  *) echo "usage: claude-history list | resume <id> <dir> | copy <id> <dir> | preview <id> | context | rename <id> <title> | pin <id> | search <query> | full <id> [q] | transcript <id> | read <id>" >&2; exit 2 ;;
 esac

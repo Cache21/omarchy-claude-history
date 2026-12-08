@@ -19,6 +19,8 @@ Item {
   property bool fit: false
   property color foreground: Color.menu.text
   property string query: ""
+  // In the reader: whole text, long code wrapped instead of cut.
+  property bool full: false
   property string markColor: "#806020"
 
   readonly property string shown: kind === "math" ? "ƒ  " + body : body
@@ -56,9 +58,10 @@ Item {
     text: block.marks.length
       ? Model.highlightHtml(block.shown, block.marks, block.markColor, block.kind === "code" || block.kind === "math")
       : block.shown
-    wrapMode: block.kind === "code" || block.kind === "math" ? Text.NoWrap : Text.Wrap
+    wrapMode: block.full ? Text.WrapAtWordBoundaryOrAnywhere
+      : block.kind === "code" || block.kind === "math" ? Text.NoWrap : Text.Wrap
     elide: Text.ElideRight
-    maximumLineCount: block.kind === "code" ? 8 : block.kind === "math" ? 1 : block.kind === "h" ? 2 : 6
+    maximumLineCount: block.full ? 100000 : block.kind === "code" ? 8 : block.kind === "math" ? 1 : block.kind === "h" ? 2 : 6
     color: block.foreground
     opacity: block.kind === "h" ? 1 : block.boxed || block.kind === "q" ? 0.72 : 0.88
     font.family: Style.font.family

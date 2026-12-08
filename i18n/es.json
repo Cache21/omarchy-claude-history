@@ -49,5 +49,12 @@
   "deep.label": "en mensajes",
   "deep.hint": "Escribí 3 letras o más para buscar dentro de tus chats",
   "key.messages": "mensajes",
-  "key.titles": "títulos"
+  "key.titles": "títulos",
+  "messages": {
+    "one": "%1 mensaje",
+    "other": "%1 mensajes"
+  },
+  "key.page": "página",
+  "key.ends": "inicio / fin",
+  "key.back": "volver"
 }

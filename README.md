@@ -28,7 +28,9 @@ your **Claude Code chat history** and lets you **resume** any chat from the keyb
   opens on that message, outlined, with the words highlighted.
 - **Rename** a chat (`Ctrl+E`), with the same `custom-title` entry Claude Code's
   `/rename` writes, and **pin** chats to the top (`Ctrl+S`).
-- Scroll the preview (`Ctrl+↑/↓`) or read the **whole conversation** in a pager (`Ctrl+O`).
+- Scroll the preview (`Ctrl+↑/↓`) or open the **whole conversation** in the reader
+  (`Ctrl+O`): the same bubbles across the card, opened on the newest message, or on
+  the one a message search found.
 - Follows your Omarchy theme and language, like the rest of the shell.
 
 ## Keys inside the menu
@@ -44,7 +46,7 @@ your **Claude Code chat history** and lets you **resume** any chat from the keyb
 | `Ctrl+E` | Rename the chat (`Enter` saves, `Esc` cancels) |
 | `Ctrl+S` | Pin or unpin the chat |
 | `Ctrl+↑` / `Ctrl+↓` | Scroll the preview |
-| `Ctrl+O` | Read the whole conversation in a pager, in a new terminal |
+| `Ctrl+O` | Read the whole conversation in the menu (`↑↓`, `PgUp`/`PgDn`, `Home`/`End`; `Esc` goes back) |
 | `Ctrl+H` | Show or hide archived chats (transcript gone, can't be resumed) |
 | `Ctrl+R` | Reload |
 | `Esc` | Clear the search, leave the message search, or close |
@@ -86,7 +88,9 @@ The payload can carry a search to open with: `'{"query":"omarchy"}'`.
 - **rename** — appends a `custom-title` entry to the transcript, as `/rename` does.
 - **pin** — pinned ids live in `~/.local/state/omarchy-claude-history/pins`; the
   transcripts are never touched for this.
-- **transcript** / **read** — the whole conversation as plain text, in `less`.
+- **full** — the whole conversation as JSON blocks, for the reader.
+- **transcript** / **read** — the same as plain text, or in `less` in a terminal,
+  for use outside the menu.
 
 Honors `CLAUDE_CONFIG_DIR`. Session ids are validated as UUIDs and passed as
 arguments, never through a shell. Everything from transcripts is shown as plain
