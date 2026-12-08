@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "manuel-artia.claude-history",
   "name": "Claude history",
-  "version": "1.11.0",
+  "version": "1.12.0",
   "author": "Manuel Artia",
   "license": "MIT",
   "description": "Centered menu listing your Claude Code chat history, with active projects as tabs and a preview; Enter resumes a chat or focuses it if it is already open.",

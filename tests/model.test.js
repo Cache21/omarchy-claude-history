@@ -118,6 +118,12 @@ console.log("ok")
   assert.deepStrictEqual(M.ago(0, 30000), { unit: "now", n: 0 })
   const pt = M.projectTabs([{ project: "/a", projectShort: "~/a", resumable: true, last: 7 }, { project: "/a", projectShort: "~/a", resumable: true, last: 9 }], false)
   assert.strictEqual(pt[1].last, 9)
+  const order = M.projectTabs([
+    { project: "/new", projectShort: "~/new", resumable: true, last: 50 },
+    { project: "/big", projectShort: "~/big", resumable: true, last: 40 },
+    { project: "/big", projectShort: "~/big", resumable: true, last: 30 },
+    { project: "/tie", projectShort: "~/tie", resumable: true, last: 20 }], false).map(t => t.project)
+  assert.deepStrictEqual(order, ["", "/big", "/new", "/tie"])   // by count, ties by recency
 }
 console.log("extra tests ok")
 

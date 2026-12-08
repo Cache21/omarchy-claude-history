@@ -147,6 +147,8 @@ function projectTabs(sessions, showArchived) {
       if (t.last > tab.last) tab.last = t.last
     }
   }
+  // Most chats first; a tie goes to the most recently active.
+  tabs.sort(function(a, b) { return b.count - a.count || b.last - a.last })
   return [{ project: "", label: "", short: "", count: total }].concat(tabs)
 }
 
@@ -421,7 +423,7 @@ function plainOf(kind, body) {
 // ---- project picker (Ctrl+P) -------------------------------------------------
 // The tabs a picker query keeps, best first, as [{ index, tab }]. Folder names
 // starting with the query come first, then names containing it, then paths
-// containing it; each group keeps the tabs' order (most recent first). "All"
+// containing it; each group keeps the tabs' order (most chats first). "All"
 // (index 0) is offered only while the query is empty.
 function pickProjects(tabs, query) {
   var q = fold(query).replace(/^@/, "").trim()
