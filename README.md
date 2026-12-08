@@ -35,6 +35,8 @@ your **Claude Code chat history** and lets you **resume** any chat from the keyb
 
 ## Keys inside the menu
 
+The menu keeps its shortcuts out of sight: press `F1` for a screen with all of them.
+
 | Key | Action |
 |---|---|
 | type | Filter by title, last prompt and folder (`@word` matches the folder only) |
@@ -50,6 +52,7 @@ your **Claude Code chat history** and lets you **resume** any chat from the keyb
 | `Ctrl+H` | Show or hide archived chats (transcript gone, can't be resumed) |
 | `Ctrl+R` | Reload |
 | `Esc` | Clear the search, leave the message search, or close |
+| `F1` | Show or hide every shortcut with a short description |
 
 ## Install
 

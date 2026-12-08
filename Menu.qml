@@ -58,6 +58,22 @@ Item {
   // A chat to keep selected after it moves (pinning sends it to the top).
   property string pendingSelectId: ""
 
+  // The shortcuts screen (F1).
+  property bool helpOpen: false
+
+  // F1's screen: sections of [keys, what they do], as translation keys.
+  readonly property var helpSections: [
+    { title: "help.move", column: 0, items: [
+      ["↑ ↓", "help.move.arrows"], ["PgUp PgDn", "help.move.page"], ["Tab", "help.move.tab"], ["Click", "help.move.click"] ] },
+    { title: "help.search", column: 0, items: [
+      ["abc", "help.search.type"], ["@word", "help.search.folder"], ["Ctrl F", "help.search.deep"], ["Esc", "help.search.esc"] ] },
+    { title: "help.chat", column: 1, items: [
+      ["↵", "help.chat.resume"], ["⇧↵", "help.chat.copy"], ["Ctrl E", "help.chat.rename"], ["Ctrl S", "help.chat.pin"],
+      ["Ctrl H", "help.chat.archived"], ["Ctrl R", "help.chat.reload"] ] },
+    { title: "help.read", column: 1, items: [
+      ["Ctrl ↑↓", "help.read.preview"], ["Ctrl O", "help.read.open"], ["PgUp PgDn", "help.read.page"], ["Home End", "help.read.ends"] ] }
+  ]
+
   // The reader (Ctrl+O): the whole selected chat across the card.
   property bool readerOpen: false
   property var readerData: null
@@ -181,7 +197,7 @@ Item {
     Qt.callLater(function() { searchInput.forceActiveFocus() })
     previewTimer.restart()
   }
-  function close() { root.renaming = false; root.readerOpen = false; root.opened = false }
+  function close() { root.renaming = false; root.readerOpen = false; root.helpOpen = false; root.opened = false }
   function ping() { return "ok" }
 
   function applyContext() {
@@ -409,6 +425,13 @@ Item {
   }
 
   function handleKey(e) {
+    if (e.key === Qt.Key_F1) { root.helpOpen = !root.helpOpen; e.accepted = true; return }
+    if (root.helpOpen) {
+      // Anything else is swallowed; Esc goes back to where F1 was pressed.
+      if (e.key === Qt.Key_Escape) root.helpOpen = false
+      e.accepted = true
+      return
+    }
     if (root.readerOpen) { root.readerKey(e); return }
     var ctrl = !!(e.modifiers & Qt.ControlModifier)
     var shift = !!(e.modifiers & Qt.ShiftModifier)
@@ -573,10 +596,142 @@ Item {
 
       MouseArea { anchors.fill: parent; onClicked: {} }
 
+      // ---- F1: every shortcut, in two columns of short sections ----
+      Item {
+        id: help
+        visible: root.helpOpen
+        anchors.fill: parent
+        anchors.margins: root.pad * 1.5
+        readonly property real colW: (width - Style.space(48)) / 2
+        readonly property real keyW: Style.space(118)
+
+        Text {
+          id: helpTitle
+          textFormat: Text.PlainText
+          text: strings.t("help.title")
+          color: Color.menu.text
+          font.family: Style.font.family
+          font.pixelSize: Style.font.subtitle
+          font.bold: true
+        }
+
+        Text {
+          anchors.right: parent.right
+          anchors.verticalCenter: helpTitle.verticalCenter
+          textFormat: Text.PlainText
+          text: strings.t("help.close")
+          color: Color.menu.text
+          opacity: 0.45
+          font.family: Style.font.family
+          font.pixelSize: Style.font.caption
+        }
+
+        Rectangle {
+          id: helpRule
+          anchors.top: helpTitle.bottom
+          anchors.topMargin: Style.space(14)
+          width: parent.width
+          height: Style.spacing.hairline
+          color: Color.menu.text
+          opacity: 0.12
+        }
+
+        Row {
+          anchors.top: helpRule.bottom
+          anchors.topMargin: Style.space(18)
+          spacing: Style.space(48)
+
+          Repeater {
+            model: 2
+
+            Column {
+              id: helpColumn
+              required property int index
+              width: help.colW
+              spacing: Style.space(22)
+
+              Repeater {
+                model: root.helpSections.filter(function(sec) { return sec.column === helpColumn.index })
+
+                Column {
+                  id: helpSection
+                  required property var modelData
+                  width: help.colW
+                  spacing: Style.space(9)
+
+                  // Section name, like the list's day headers.
+                  Item {
+                    width: parent.width
+                    height: sectionText.implicitHeight
+
+                    Text {
+                      id: sectionText
+                      textFormat: Text.PlainText
+                      text: strings.t(helpSection.modelData.title).toUpperCase()
+                      color: root.claudeTone
+                      font.family: Style.font.family
+                      font.pixelSize: Style.font.caption
+                      font.letterSpacing: 1.2
+                      font.bold: true
+                    }
+
+                    Rectangle {
+                      anchors.left: sectionText.right
+                      anchors.leftMargin: Style.space(10)
+                      anchors.right: parent.right
+                      anchors.verticalCenter: sectionText.verticalCenter
+                      height: Style.spacing.hairline
+                      color: Qt.rgba(root.claudeTone.r, root.claudeTone.g, root.claudeTone.b, 0.3)
+                    }
+                  }
+
+                  Repeater {
+                    model: helpSection.modelData.items
+
+                    Row {
+                      required property var modelData
+                      width: help.colW
+                      spacing: Style.space(14)
+
+                      // The keycaps right-aligned in a fixed column, so descriptions line up.
+                      Item {
+                        width: help.keyW
+                        height: Math.max(cap.implicitHeight, desc.implicitHeight)
+
+                        KeyHint {
+                          id: cap
+                          anchors.right: parent.right
+                          anchors.verticalCenter: parent.verticalCenter
+                          keys: modelData[0]
+                          label: ""
+                          spacing: 0
+                        }
+                      }
+
+                      Text {
+                        id: desc
+                        width: help.colW - help.keyW - Style.space(14)
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        text: strings.t(modelData[1])
+                        color: Color.menu.text
+                        opacity: 0.85
+                        font.family: Style.font.family
+                        font.pixelSize: Style.font.bodySmall
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
       // ---- reader: the whole chat, in the preview's bubbles ----
       Item {
         id: reader
-        visible: root.readerOpen
+        visible: root.readerOpen && !root.helpOpen
         anchors.fill: parent
         anchors.margins: root.pad
         readonly property real column: Math.min(width, Style.space(820))
@@ -646,8 +801,7 @@ Item {
         ListView {
           id: readerList
           anchors.top: readerRule.bottom
-          anchors.bottom: readerHints.top
-          anchors.bottomMargin: Style.space(8)
+          anchors.bottom: parent.bottom
           anchors.horizontalCenter: parent.horizontalCenter
           width: reader.column
           clip: true
@@ -705,23 +859,10 @@ Item {
           font.pixelSize: Style.font.bodySmall
         }
 
-        Row {
-          id: readerHints
-          anchors.bottom: parent.bottom
-          anchors.horizontalCenter: parent.horizontalCenter
-          height: root.hintH
-          spacing: Style.space(16)
-
-          KeyHint { anchors.verticalCenter: parent.verticalCenter; keys: "↑↓"; label: strings.t("key.scroll") }
-          KeyHint { anchors.verticalCenter: parent.verticalCenter; keys: "PgUp PgDn"; label: strings.t("key.page") }
-          KeyHint { anchors.verticalCenter: parent.verticalCenter; keys: "Home End"; label: strings.t("key.ends") }
-          KeyHint { anchors.verticalCenter: parent.verticalCenter; keys: "↵"; label: strings.t("key.resume") }
-          KeyHint { anchors.verticalCenter: parent.verticalCenter; keys: "Esc"; label: strings.t("key.back") }
-        }
       }
 
       Row {
-        visible: !root.readerOpen
+        visible: !root.readerOpen && !root.helpOpen
         anchors.fill: parent
         anchors.margins: root.pad
         spacing: root.pad
@@ -793,7 +934,9 @@ Item {
               activeFocusOnTab: false
               Keys.priority: Keys.BeforeItem
               Keys.onPressed: function(e) {
-                if (e.key === Qt.Key_Escape) root.finishRename(false)
+                if (e.key === Qt.Key_F1) root.helpOpen = !root.helpOpen
+                else if (root.helpOpen) { if (e.key === Qt.Key_Escape) root.helpOpen = false }
+                else if (e.key === Qt.Key_Escape) root.finishRename(false)
                 else if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter) root.finishRename(true)
                 else if (e.key === Qt.Key_Tab || e.key === Qt.Key_Backtab) {}
                 else return
@@ -1212,30 +1355,13 @@ Item {
               font.pixelSize: Style.font.caption
             }
 
-            Row {
-              visible: root.note.length === 0 && root.renaming
+            // The shortcuts live behind F1; only the way there is shown.
+            KeyHint {
+              visible: root.note.length === 0
               anchors.verticalCenter: parent.verticalCenter
-              spacing: Style.space(16)
-
-              KeyHint { keys: "↵"; label: strings.t("key.save") }
-              KeyHint { keys: "Esc"; label: strings.t("key.cancel") }
-            }
-
-            Row {
-              visible: root.note.length === 0 && !root.renaming
-              anchors.verticalCenter: parent.verticalCenter
-              spacing: Style.space(16)
-
-              KeyHint { keys: "↵"; label: strings.t("key.resume") }
-              KeyHint { keys: "⇧↵"; label: strings.t("key.copy") }
-              KeyHint { keys: "Tab"; label: strings.t("key.project") }
-              KeyHint { keys: "Ctrl F"; label: strings.t(root.deep ? "key.titles" : "key.messages") }
-              KeyHint {
-                keys: "Ctrl H"
-                label: root.showArchived ? strings.t("archived.hide")
-                  : strings.tn("archived.show", root.archivedCount).arg(Commons.I18n.formatNumber(root.archivedCount))
-              }
-              KeyHint { keys: "Esc"; label: strings.t("key.close") }
+              keys: "F1"
+              label: strings.t("key.help")
+              opacity: 0.7
             }
           }
         }
@@ -1320,8 +1446,7 @@ Item {
             id: previewScroll
             anchors.top: previewRule.bottom
             anchors.topMargin: Style.space(2)
-            anchors.bottom: previewHints.top
-            anchors.bottomMargin: Style.space(8)
+            anchors.bottom: parent.bottom
             width: parent.width
             contentWidth: width
             contentHeight: previewColumn.implicitHeight
@@ -1377,24 +1502,6 @@ Item {
             width: parent.width
             height: Style.space(20)
             visible: previewScroll.contentY + previewScroll.height < previewScroll.contentHeight - 1
-          }
-
-          // What else the selected chat can do.
-          Row {
-            id: previewHints
-            anchors.bottom: parent.bottom
-            height: root.hintH
-            spacing: Style.space(16)
-            opacity: root.selected ? 1 : 0
-
-            KeyHint { anchors.verticalCenter: parent.verticalCenter; keys: "Ctrl ↑↓"; label: strings.t("key.scroll") }
-            KeyHint { anchors.verticalCenter: parent.verticalCenter; keys: "Ctrl O"; label: strings.t("key.read") }
-            KeyHint { anchors.verticalCenter: parent.verticalCenter; keys: "Ctrl E"; label: strings.t("key.rename") }
-            KeyHint {
-              anchors.verticalCenter: parent.verticalCenter
-              keys: "Ctrl S"
-              label: strings.t(root.selected && root.selected.pinned ? "key.unpin" : "key.pin")
-            }
           }
 
           Text {
