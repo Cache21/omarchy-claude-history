@@ -229,9 +229,16 @@ Item {
     root.flash(strings.t(s.pinned ? "note.unpinned" : "note.pinned"))
   }
 
+  // A glide rather than a jump; presses during the glide add to where it is going.
   function scrollPreview(direction) {
     var max = Math.max(0, previewScroll.contentHeight - previewScroll.height)
-    previewScroll.contentY = Math.max(0, Math.min(max, previewScroll.contentY + direction * previewScroll.height * 0.6))
+    var from = previewGlide.running ? previewGlide.to : previewScroll.contentY
+    var to = Math.max(0, Math.min(max, from + direction * previewScroll.height * 0.6))
+    previewGlide.stop()
+    if (Math.abs(to - previewScroll.contentY) < 1) return
+    previewGlide.from = previewScroll.contentY
+    previewGlide.to = to
+    previewGlide.start()
   }
 
   function readTranscript() {
@@ -1019,7 +1026,17 @@ Item {
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             // Land on the newest message whenever a chat's preview arrives.
-            onContentHeightChanged: contentY = Math.max(0, contentHeight - height)
+            onContentHeightChanged: { previewGlide.stop(); contentY = Math.max(0, contentHeight - height) }
+            // A wheel or drag takes over from a glide in progress.
+            onMovementStarted: previewGlide.stop()
+
+            NumberAnimation {
+              id: previewGlide
+              target: previewScroll
+              property: "contentY"
+              duration: Style.duration(180)
+              easing.type: Easing.OutCubic
+            }
 
             Column {
               id: previewColumn
