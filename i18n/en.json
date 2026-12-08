@@ -44,5 +44,10 @@
   "key.read": "read all",
   "key.rename": "rename",
   "key.pin": "pin",
-  "key.unpin": "unpin"
+  "key.unpin": "unpin",
+  "placeholder.deep": "Search inside the messages…",
+  "deep.label": "in messages",
+  "deep.hint": "Type 3 or more letters to search inside your chats",
+  "key.messages": "messages",
+  "key.titles": "titles"
 }

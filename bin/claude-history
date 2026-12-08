@@ -4,7 +4,8 @@
 #   claude-history list               JSON array of Claude Code sessions, newest first
 #   claude-history resume <id> <dir>  open a terminal in <dir> running `claude --resume <id>`
 #   claude-history copy <id> <dir>    copy the resume command to the clipboard
-#   claude-history preview <id>       JSON: the last messages of a session's transcript
+#   claude-history preview <id> [q]   JSON: the last messages of a session's transcript, or with
+#                                     a query the messages around the first one that holds it
 #   claude-history context            the active terminal's folder, if it is one
 #   claude-history rename <id> <title> give a session a title of your own
 #   claude-history pin <id>           pin or unpin a session (kept by this plugin)
@@ -238,22 +239,29 @@ cmd_copy() {
 }
 
 cmd_preview() {
-  local id=${1:-}
+  local id=${1:-} query=${2:-}
   valid_id "$id" || { echo "invalid session id" >&2; exit 2; }
   local f
   f=$(compgen -G "$CLAUDE_DIR/projects/*/$id.jsonl" | head -n1) || true
   [[ -n $f ]] || { echo '[]'; exit 0; }
-  transcript_py "$f" preview
+  transcript_py "$f" preview "$query"
 }
 
 transcript_py() {
-  /usr/bin/python3 -I - "$1" "$2" <<'PY'
+  /usr/bin/python3 -I - "$1" "$2" "${3:-}" <<'PY'
 # The last messages of a transcript, with their markdown turned into plain
 # blocks the panel draws itself: {"role", "blocks": [{"t": kind, "x": text}]}.
 # Kinds: p (paragraph), h (heading), li (list item), q (quote), code,
 # math (display formula, flattened to one line), table (one row per line).
-import json, re, sys
+import json, re, sys, unicodedata
 MODE = sys.argv[2]
+QUERY = sys.argv[3][:200] if len(sys.argv) > 3 else ""
+
+def fold(t):
+    return "".join(c for c in unicodedata.normalize("NFD", t.lower()) if not unicodedata.combining(c))
+
+WORDS = [w for w in fold(QUERY).split() if not w.startswith("@")]
+FOCUS = max(WORDS, key=len) if WORDS else ""
 MAX_MESSAGES, MAX_BLOCKS, MAX_CHARS = (16, 10, 900) if MODE == "preview" else (10**9, 10**9, 10**9)
 
 GREEK = {n: c for n, c in zip(
@@ -313,7 +321,7 @@ def inline(t):
     t = re.sub(r"<[^>\n]{1,80}>", "", t)                     # stray tags
     return " ".join(t.split())
 
-def blocks_of(text):
+def blocks_of(text, focus=""):
     out, para = [], []
     def flush():
         if para:
@@ -359,6 +367,18 @@ def blocks_of(text):
             para.append(line)
         i += 1
     flush()
+    # The message a search landed on starts just before the block that matched,
+    # and a long block is cut so the match stays in view.
+    if focus:
+        at = next((k for k, b in enumerate(out) if focus in fold(b["x"])), -1)
+        if at >= 0:
+            b = out[at]
+            pos = fold(b["x"]).find(focus)
+            if len(b["x"]) > MAX_CHARS and pos > MAX_CHARS - 200:
+                cut = max(0, pos - 160)
+                out[at] = {"t": b["t"], "x": "…" + b["x"][cut:]}
+            start = max(0, at - 1)
+            out = ([{"t": "p", "x": "…"}] if start > 0 else []) + out[start:]
     # Bound the message: whole blocks while they fit, then an ellipsis.
     kept, used = [], 0
     for b in out:
@@ -398,10 +418,23 @@ with open(sys.argv[1], encoding="utf-8", errors="replace") as f:
             msgs[-1]["text"] += "\n\n" + text
         else:
             msgs.append({"role": role, "text": text})
-        if len(msgs) > 4 * MAX_MESSAGES:
+        if len(msgs) > 4 * MAX_MESSAGES and not WORDS:
             msgs = msgs[-MAX_MESSAGES:]
 if MODE == "preview":
-    json.dump([{"role": m["role"], "blocks": blocks_of(m["text"])} for m in msgs[-MAX_MESSAGES:]],
+    # With a query: the first message holding every word, a few on each side.
+    hit = -1
+    if WORDS:
+        for k, m in enumerate(msgs):
+            ft = fold(" ".join(m["text"].split()))
+            if all(w in ft for w in WORDS):
+                hit = k
+                break
+    if hit >= 0:
+        window = range(max(0, hit - 3), min(len(msgs), hit + 4))
+    else:
+        window = range(max(0, len(msgs) - MAX_MESSAGES), len(msgs))
+    json.dump([{"role": msgs[k]["role"], "hit": k == hit,
+                "blocks": blocks_of(msgs[k]["text"], FOCUS if k == hit else "")} for k in window],
               sys.stdout, ensure_ascii=False)
 else:
     # Plain text for a pager; control characters out, so the terminal only shows text.
@@ -516,7 +549,7 @@ except (OSError, subprocess.TimeoutExpired):
     lines = []
 
 def texts(e):
-    if e.get("isSidechain") or e.get("isMeta") or e.get("type") not in ("user", "assistant"):
+    if e.get("isSidechain") or e.get("isMeta") or e.get("isCompactSummary") or e.get("type") not in ("user", "assistant"):
         return []
     content = (e.get("message") or {}).get("content")
     if isinstance(content, str):

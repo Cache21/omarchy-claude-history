@@ -11,9 +11,11 @@
 // transcript is gone, Escape clears the search and then closes.
 //
 // Ctrl+E renames the selected chat, Ctrl+S pins it to the top, Ctrl+Up/Down
-// scroll its preview and Ctrl+O opens its whole transcript in a pager. A
-// search of three or more letters also looks inside the transcripts: chats
-// found only there show the matching words under their title.
+// scroll its preview and Ctrl+O opens its whole transcript in a pager.
+//
+// Ctrl+F switches the field to a search inside the messages: the list holds
+// the chats whose messages contain the words, each with the matching passage,
+// and the preview opens on that message with the words highlighted.
 //
 // Opened over a terminal, it starts on that terminal's project tab.
 //
@@ -55,14 +57,26 @@ Item {
   // A chat to keep selected after it moves (pinning sends it to the top).
   property string pendingSelectId: ""
 
-  // Transcript search: hits ({id: snippet}) for hitsQuery, the text part of
-  // the query they were searched for; only applied while it still matches.
+  // Search inside the messages (Ctrl+F) instead of titles and prompts.
+  property bool deep: false
+  // Its results: hits ({id: snippet}) for hitsQuery, the text part of the
+  // query they were searched for; only used while it still matches.
   property var hits: ({})
   property string hitsQuery: ""
   property bool searchPending: false
   readonly property string textQuery: Model.textQuery(query)
   readonly property bool hitsCurrent: textQuery !== "" && hitsQuery === textQuery
-  readonly property bool searching: textQuery !== "" && !hitsCurrent
+  readonly property bool searching: deep && textQuery !== "" && !hitsCurrent
+  // The words the preview highlights: the deep search's, once its results are in.
+  property string previewQuery: ""
+
+  // The highlighter, solid: the theme's warm color over the card background,
+  // as a hex for the preview's rich text.
+  readonly property string markHex: {
+    var w = Commons.Color.warning, b = Color.menu.background, t = 0.42
+    function hx(a, c) { var v = Math.round((a + (c - a) * t) * 255).toString(16); return v.length < 2 ? "0" + v : v }
+    return "#" + hx(b.r, w.r) + hx(b.g, w.g) + hx(b.b, w.b)
+  }
 
   // The terminal's folder is read on every open; it picks a tab once the
   // list it is matched against has arrived too.
@@ -76,7 +90,7 @@ Item {
   readonly property var tabs: Model.projectTabs(sessions, showArchived)
   readonly property string projectFilter: tabIndex > 0 && tabIndex < tabs.length ? tabs[tabIndex].project : ""
   readonly property var visibleSessions: Model.filterSessions(sessions, query, showArchived, projectFilter,
-                                                               hitsCurrent ? hits : null)
+                                                               deep ? (hitsCurrent ? hits : ({})) : null)
   readonly property var rows: Model.buildRows(visibleSessions, now)
   readonly property int selectedRow: Model.rowIndexOf(rows, selectedIndex)
   readonly property var selected: visibleSessions.length > 0
@@ -116,7 +130,7 @@ Item {
 
   Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
-  onQueryChanged: { selectedIndex = 0; searchTimer.restart() }
+  onQueryChanged: { selectedIndex = 0; if (deep) searchTimer.restart() }
   onTabIndexChanged: { selectedIndex = 0; tabStrip.positionViewAtIndex(tabIndex, ListView.Contain) }
   onTabsChanged: if (tabIndex >= tabs.length) tabIndex = 0
   onVisibleSessionsChanged: {
@@ -139,6 +153,7 @@ Item {
     root.tabIndex = 0
     root.selectedIndex = 0
     root.note = ""
+    root.deep = false
     root.pointerOrigin = Qt.point(-1, -1)
     root.now = Date.now()
     root.terminalFolder = ""
@@ -190,7 +205,27 @@ Item {
     root.flash(strings.t("note.copied"))
   }
 
+  function toggleDeep() {
+    root.deep = !root.deep
+    root.selectedIndex = 0
+    root.runSearch()
+    previewTimer.restart()
+  }
+
+  // Bring the message the deep search landed on into view.
+  function revealHit() {
+    var kids = previewColumn.children
+    for (var i = 0; i < kids.length; i++) {
+      if (kids[i].isHit) {
+        var max = Math.max(0, previewScroll.contentHeight - previewScroll.height)
+        previewScroll.contentY = Math.max(0, Math.min(max, kids[i].y - Style.space(12)))
+        return
+      }
+    }
+  }
+
   function runSearch() {
+    if (!root.deep) return
     var q = root.textQuery
     if (q === "" || q === root.hitsQuery) return
     if (searchProc.running) { root.searchPending = true; return }
@@ -257,13 +292,22 @@ Item {
   function loadPreview() {
     var s = root.selected
     if (!s || !root.opened || !root.previewShown) { root.previewKey = ""; return }
-    var key = s.id + ":" + s.last
+    var q = root.deep && root.hitsCurrent ? root.textQuery : ""
+    var key = s.id + ":" + s.last + ":" + q
+    root.previewQuery = q
     root.previewKey = key
-    if (root.previewCache[key] !== undefined) return
+    if (root.previewCache[key] !== undefined) { Qt.callLater(root.landPreview); return }
     if (previewProc.running) { previewTimer.restart(); return }
     previewProc.key = key
-    previewProc.command = [root.scriptPath, "preview", s.id]
+    previewProc.command = q ? [root.scriptPath, "preview", s.id, q] : [root.scriptPath, "preview", s.id]
     previewProc.running = true
+  }
+
+  // Where a preview opens: on the deep search's message, else on the newest.
+  function landPreview() {
+    previewGlide.stop()
+    if (root.previewQuery) root.revealHit()
+    else previewScroll.contentY = Math.max(0, previewScroll.contentHeight - previewScroll.height)
   }
 
   function capitalized(text) {
@@ -292,8 +336,8 @@ Item {
   }
 
   function rowSubtitle(session) {
-    // Found only inside its messages: show where.
-    if (root.hitsCurrent && root.hits[session.id] !== undefined && Model.matchedInTranscript(session, root.query))
+    // Deep search: where in the messages it was found.
+    if (root.deep && root.hitsCurrent && root.hits[session.id] !== undefined)
       return "“" + root.hits[session.id] + "”"
     var parts = []
     if (Model.isUntitled(session)) parts.push(session.title)
@@ -307,7 +351,9 @@ Item {
     var ctrl = !!(e.modifiers & Qt.ControlModifier)
     var shift = !!(e.modifiers & Qt.ShiftModifier)
     var key = e.key
-    if (ctrl && (key === Qt.Key_Up || key === Qt.Key_Down)) {
+    if (ctrl && key === Qt.Key_F) {
+      root.toggleDeep()
+    } else if (ctrl && (key === Qt.Key_Up || key === Qt.Key_Down)) {
       root.scrollPreview(key === Qt.Key_Up ? -1 : 1)
     } else if (ctrl && key === Qt.Key_E) {
       root.startRename()
@@ -317,6 +363,7 @@ Item {
       root.readTranscript()
     } else if (key === Qt.Key_Escape) {
       if (searchInput.text.length) searchInput.text = ""
+      else if (root.deep) root.toggleDeep()
       else root.close()
     } else if (key === Qt.Key_Tab || key === Qt.Key_Backtab) {
       root.stepTab(shift || key === Qt.Key_Backtab ? -1 : 1)
@@ -401,6 +448,7 @@ Item {
       root.hits = code === 0 ? Model.parseHits(searchOut.text) : ({})
       root.hitsQuery = searchProc.q
       if (root.searchPending) { root.searchPending = false; root.runSearch() }
+      previewTimer.restart()
     }
   }
 
@@ -476,8 +524,8 @@ Item {
               anchors.left: parent.left
               anchors.verticalCenter: parent.verticalCenter
               textFormat: Text.PlainText
-              text: root.renaming ? "󰏫" : "󱅳"
-              color: root.renaming ? root.claudeTone : root.accent
+              text: root.renaming ? "󰏫" : root.deep ? "󰍉" : "󱅳"
+              color: root.renaming || root.deep ? root.claudeTone : root.accent
               font.family: Style.font.family
               font.pixelSize: Style.font.subtitle
             }
@@ -489,6 +537,7 @@ Item {
               textFormat: Text.PlainText
               text: root.renaming ? strings.t("rename.title")
                 : root.searching ? strings.t("searching")
+                : root.deep && root.textQuery === "" ? strings.t("deep.label")
                 : strings.tn("count", root.visibleSessions.length).arg(Commons.I18n.formatNumber(root.visibleSessions.length))
               color: Color.menu.text
               opacity: 0.45
@@ -502,7 +551,7 @@ Item {
               visible: !root.renaming && searchInput.text.length === 0 && !searchInput.preeditText
               textFormat: Text.PlainText
               elide: Text.ElideRight
-              text: strings.t("placeholder")
+              text: strings.t(root.deep ? "placeholder.deep" : "placeholder")
               color: Color.menu.text
               opacity: 0.4
               font.family: Style.font.family
@@ -691,6 +740,8 @@ Item {
                 anchors.horizontalCenter: parent.horizontalCenter
                 textFormat: Text.PlainText
                 text: !root.loaded ? strings.t("loading")
+                  : root.deep && root.textQuery === "" ? strings.t("deep.hint")
+                  : root.searching ? strings.t("searching")
                   : (root.query || root.projectFilter) ? strings.t("noMatches") : strings.t("empty")
                 color: Color.menu.text
                 opacity: 0.5
@@ -789,7 +840,7 @@ Item {
                       // The searched words, under a highlighter in the theme's warm color.
                       MatchMarks {
                         anchors.fill: parent
-                        visible: !row.untitled && root.query !== ""
+                        visible: !row.untitled && root.query !== "" && !root.deep
                         text: row.session ? row.session.title : ""
                         ranges: row.session && root.query !== "" ? Model.matchRanges(row.session.title, root.query) : []
                         font: titleText.font
@@ -809,16 +860,31 @@ Item {
                       }
                     }
 
-                    Text {
+                    Item {
                       width: parent.width
-                      textFormat: Text.PlainText
-                      // A path keeps both ends; a transcript snippet keeps its start, where the match is.
-                      elide: text.charAt(0) === "“" ? Text.ElideRight : Text.ElideMiddle
-                      text: row.session ? root.rowSubtitle(row.session) : ""
-                      color: Color.menu.text
-                      opacity: 0.45
-                      font.family: Style.font.family
-                      font.pixelSize: Style.font.caption
+                      height: subtitleText.implicitHeight
+
+                      // In a deep search, the found words in the passage.
+                      MatchMarks {
+                        anchors.fill: parent
+                        visible: root.deep
+                        text: subtitleText.text
+                        ranges: root.deep ? Model.matchRanges(subtitleText.text, root.query) : []
+                        font: subtitleText.font
+                      }
+
+                      Text {
+                        id: subtitleText
+                        width: parent.width
+                        textFormat: Text.PlainText
+                        // A path keeps both ends; a passage keeps its start, where the match is.
+                        elide: root.deep ? Text.ElideRight : Text.ElideMiddle
+                        text: row.session ? root.rowSubtitle(row.session) : ""
+                        color: Color.menu.text
+                        opacity: root.deep ? 0.7 : 0.45
+                        font.family: Style.font.family
+                        font.pixelSize: Style.font.caption
+                      }
                     }
                   }
 
@@ -928,6 +994,7 @@ Item {
               KeyHint { keys: "↵"; label: strings.t("key.resume") }
               KeyHint { keys: "⇧↵"; label: strings.t("key.copy") }
               KeyHint { keys: "Tab"; label: strings.t("key.project") }
+              KeyHint { keys: "Ctrl F"; label: strings.t(root.deep ? "key.titles" : "key.messages") }
               KeyHint {
                 keys: "Ctrl H"
                 label: root.showArchived ? strings.t("archived.hide")
@@ -1026,7 +1093,7 @@ Item {
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             // Land on the newest message whenever a chat's preview arrives.
-            onContentHeightChanged: { previewGlide.stop(); contentY = Math.max(0, contentHeight - height) }
+            onContentHeightChanged: root.landPreview()
             // A wheel or drag takes over from a glide in progress.
             onMovementStarted: previewGlide.stop()
 
@@ -1054,6 +1121,7 @@ Item {
                   id: msg
                   required property var modelData
                   readonly property bool mine: modelData.role === "user"
+                  readonly property bool isHit: modelData.hit === true
                   readonly property real bubblePad: Style.space(10)
                   width: previewColumn.width
                   height: bubble.height
@@ -1067,8 +1135,10 @@ Item {
                     height: blocksColumn.implicitHeight + msg.bubblePad * 2
                     radius: Style.cornerRadius
                     color: Qt.rgba(tone.r, tone.g, tone.b, msg.mine ? 0.16 : 0.09)
-                    border.width: Style.spacing.hairline
-                    border.color: Qt.rgba(tone.r, tone.g, tone.b, msg.mine ? 0.35 : 0.22)
+                    // The message a deep search landed on is outlined in the highlighter's color.
+                    border.width: msg.isHit ? Math.max(2, Style.spacing.hairline * 2) : Style.spacing.hairline
+                    border.color: msg.isHit ? Commons.Color.warning
+                      : Qt.rgba(tone.r, tone.g, tone.b, msg.mine ? 0.35 : 0.22)
 
                     Column {
                       id: blocksColumn
@@ -1083,6 +1153,8 @@ Item {
                           required property var modelData
                           kind: modelData.t
                           body: modelData.x
+                          query: root.previewQuery
+                          markColor: root.markHex
                           fit: true
                           // Yours narrower, so the two sides stay apart.
                           maxWidth: msg.width * (msg.mine ? 0.82 : 0.92) - msg.bubblePad * 2

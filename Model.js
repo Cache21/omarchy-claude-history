@@ -41,9 +41,9 @@ function parseSessions(text) {
 
 // Every word of the query must appear somewhere in the session's text, and
 // every "@word" in its project folder. `project` (exact path, or "") pins one
-// project, as Ctrl+P and the terminal's folder do. `hits` ({id: snippet}, from
-// the transcript search) lets a chat in when its messages hold the words even
-// though its title and prompts don't. Pinned chats come first.
+// project, as Ctrl+P and the terminal's folder do. With `hits` ({id: snippet},
+// from the search inside the transcripts) the words are not matched against the
+// title at all: the chats listed are exactly those hits. Pinned chats come first.
 function filterSessions(sessions, query, showArchived, project, hits) {
   var words = fold(query).split(/\s+/).filter(function(w) { return w.length > 0 })
   var text = [], places = []
@@ -55,8 +55,8 @@ function filterSessions(sessions, query, showArchived, project, hits) {
     if (!showArchived && !s.resumable) return false
     if (project && s.project !== project) return false
     for (var j = 0; j < places.length; j++) if (s.projectKey.indexOf(places[j]) < 0) return false
-    for (var i = 0; i < text.length; i++)
-      if (s.haystack.indexOf(text[i]) < 0) return !!hits && hits[s.id] !== undefined
+    if (hits) return hits[s.id] !== undefined
+    for (var i = 0; i < text.length; i++) if (s.haystack.indexOf(text[i]) < 0) return false
     return true
   })
   return found.filter(function(s) { return s.pinned }).concat(found.filter(function(s) { return !s.pinned }))
@@ -85,12 +85,25 @@ function parseHits(text) {
   return out
 }
 
-// Whether a chat is listed only because its messages matched: its own title
-// and prompts don't hold every searched word.
-function matchedInTranscript(session, query) {
-  var words = fold(query).split(/\s+/).filter(function(w) { return w.length > 0 && w.charAt(0) !== "@" })
-  for (var i = 0; i < words.length; i++) if (session.haystack.indexOf(words[i]) < 0) return true
-  return false
+// Text as rich-text markup with the given ranges behind a highlighter color.
+// Everything from the text is escaped first, so the only markup is ours.
+function highlightHtml(text, ranges, color, preserveSpaces) {
+  text = String(text || "")
+  function esc(t) {
+    t = t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
+    if (preserveSpaces) t = t.replace(/ /g, "&nbsp;")
+    return t.replace(/\n/g, "<br>")
+  }
+  var safeColor = /^#[0-9a-fA-F]{6}$/.test(String(color)) ? color : "#806020"
+  var out = "", at = 0
+  for (var i = 0; i < (ranges || []).length; i++) {
+    var r = ranges[i]
+    if (r.start < at || r.end > text.length || r.end <= r.start) continue
+    out += esc(text.slice(at, r.start)) + '<span style="background-color:' + safeColor + '">'
+         + esc(text.slice(r.start, r.end)) + "</span>"
+    at = r.end
+  }
+  return out + esc(text.slice(at))
 }
 
 // A title typed for a chat, cleaned like the helper cleans it; "" for none.
@@ -178,7 +191,7 @@ function parsePreview(text) {
       var x = String(b.x || "").slice(0, 1000)
       if (x) blocks.push({ t: b.t, x: x })
     }
-    if (blocks.length) out.push({ role: m.role, blocks: blocks })
+    if (blocks.length) out.push({ role: m.role, hit: m.hit === true, blocks: blocks })
   }
   return out
 }

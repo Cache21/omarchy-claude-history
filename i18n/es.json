@@ -44,5 +44,10 @@
   "key.read": "leer todo",
   "key.rename": "renombrar",
   "key.pin": "fijar",
-  "key.unpin": "soltar"
+  "key.unpin": "soltar",
+  "placeholder.deep": "Buscar dentro de los mensajes…",
+  "deep.label": "en mensajes",
+  "deep.hint": "Escribí 3 letras o más para buscar dentro de tus chats",
+  "key.messages": "mensajes",
+  "key.titles": "títulos"
 }

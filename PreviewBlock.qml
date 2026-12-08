@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import "Model.js" as Model
 
 // One block of a previewed message, as bin/claude-history preview cleaned it
 // out of the markdown: a paragraph, heading, list item, quote, code, a display
@@ -7,6 +8,8 @@ import qs.Commons
 // code, formulas and tables sit on a faint box, quotes behind a rule.
 //
 // `fit` shrinks the block to its text, up to maxWidth, for a chat bubble.
+// With a `query`, its words are drawn behind a highlighter: the text is then
+// rich text built by Model.highlightHtml, which escapes all of it first.
 Item {
   id: block
 
@@ -15,6 +18,11 @@ Item {
   property real maxWidth: Style.space(300)
   property bool fit: false
   property color foreground: Color.menu.text
+  property string query: ""
+  property string markColor: "#806020"
+
+  readonly property string shown: kind === "math" ? "ƒ  " + body : body
+  readonly property var marks: query !== "" ? Model.matchRanges(shown, query) : []
 
   readonly property bool boxed: kind === "code" || kind === "math" || kind === "table"
   readonly property real insetX: boxed ? Style.space(8) : (kind === "q" ? Style.space(10) : 0)
@@ -44,8 +52,10 @@ Item {
     x: block.insetX
     y: block.insetY
     width: block.width - block.insetX * 2
-    textFormat: Text.PlainText
-    text: block.kind === "math" ? "ƒ  " + block.body : block.body
+    textFormat: block.marks.length ? Text.RichText : Text.PlainText
+    text: block.marks.length
+      ? Model.highlightHtml(block.shown, block.marks, block.markColor, block.kind === "code" || block.kind === "math")
+      : block.shown
     wrapMode: block.kind === "code" || block.kind === "math" ? Text.NoWrap : Text.Wrap
     elide: Text.ElideRight
     maximumLineCount: block.kind === "code" ? 8 : block.kind === "math" ? 1 : block.kind === "h" ? 2 : 6

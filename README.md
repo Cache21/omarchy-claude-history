@@ -22,9 +22,10 @@ your **Claude Code chat history** and lets you **resume** any chat from the keyb
 - Chats that are **running right now** are marked `● open`; resuming one **focuses
   its window** (or its tmux pane) instead of starting a second `claude` on the same
   transcript.
-- Searching marks the matching letters with a highlighter, ignoring accents and case,
-  and also looks **inside the transcripts**: a chat whose messages hold the words is
-  listed too, with the matching passage under its title.
+- Searching marks the matching letters with a highlighter, ignoring accents and case.
+- `Ctrl+F` switches to a **search inside the messages**: it lists the chats whose
+  conversation holds the words, each with the passage it was found in, and the preview
+  opens on that message, outlined, with the words highlighted.
 - **Rename** a chat (`Ctrl+E`), with the same `custom-title` entry Claude Code's
   `/rename` writes, and **pin** chats to the top (`Ctrl+S`).
 - Scroll the preview (`Ctrl+↑/↓`) or read the **whole conversation** in a pager (`Ctrl+O`).
@@ -34,7 +35,8 @@ your **Claude Code chat history** and lets you **resume** any chat from the keyb
 
 | Key | Action |
 |---|---|
-| type | Filter by title, last prompt and folder (`@word` matches the folder only); 3+ letters also search inside the transcripts |
+| type | Filter by title, last prompt and folder (`@word` matches the folder only) |
+| `Ctrl+F` | Switch between searching titles and searching inside the messages (3+ letters) |
 | `Tab` / `Shift+Tab` | Next / previous project tab |
 | `↑` / `↓`, `Ctrl+J` / `Ctrl+K`, `PgUp` / `PgDn` | Move the selection |
 | `Enter` / click | Resume the chat in a terminal in its folder, or focus it if open |
@@ -45,7 +47,7 @@ your **Claude Code chat history** and lets you **resume** any chat from the keyb
 | `Ctrl+O` | Read the whole conversation in a pager, in a new terminal |
 | `Ctrl+H` | Show or hide archived chats (transcript gone, can't be resumed) |
 | `Ctrl+R` | Reload |
-| `Esc` | Clear the search, or close |
+| `Esc` | Clear the search, leave the message search, or close |
 
 ## Install
 
@@ -71,7 +73,8 @@ The payload can carry a search to open with: `'{"query":"omarchy"}'`.
   `~/.claude/projects/`. A session without a transcript is *archived*. Running
   sessions come from `~/.claude/sessions/<pid>.json`, checked against the process
   start time so a recycled pid doesn't count.
-- **preview** — the last sixteen user/assistant messages of a transcript, without tool
+- **preview** — the last sixteen user/assistant messages (with a query, the ones
+  around the first message that holds it) of a transcript, without tool
   calls, slash-command echoes, reminders or compaction summaries, as plain blocks.
 - **resume** — focuses the running session's window (walking up to the terminal, or
   through tmux to the client attached to its pane), or opens

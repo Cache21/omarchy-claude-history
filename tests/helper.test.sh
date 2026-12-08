@@ -25,4 +25,6 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 "$h" search "zebra" | grep -q "$id" && fail "tool output never matches"
 "$h" search "ab" | grep -qx '{}' || fail "short queries skip the search"
 "$h" transcript "$id" | grep -q "It races the close handshake." || fail "transcript as plain text"
+"$h" preview "$id" "handshake" | grep -q '"hit": true' || fail "preview marks the message a query lands on"
+"$h" preview "$id" | grep -q '"hit": true' && fail "no hit without a query"
 echo "helper tests ok"

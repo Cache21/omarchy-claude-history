@@ -1,7 +1,7 @@
 // node tests/model.test.js
 const fs = require("fs"), path = require("path"), assert = require("assert")
 const src = fs.readFileSync(path.join(__dirname, "..", "Model.js"), "utf8").replace(".pragma library", "")
-const M = new Function(src + "; return { parseSessions, filterSessions, moveSelection, fold, dayGroup, buildRows, rowIndexOf, isUntitled, matchRanges, payloadQuery, projectTabs, projectLabel, stepTab, projectForFolder, parsePreview, textQuery, parseHits, matchedInTranscript, cleanTitle, withSession }")()
+const M = new Function(src + "; return { parseSessions, filterSessions, moveSelection, fold, dayGroup, buildRows, rowIndexOf, isUntitled, matchRanges, payloadQuery, projectTabs, projectLabel, stepTab, projectForFolder, parsePreview, textQuery, parseHits, highlightHtml, cleanTitle, withSession }")()
 
 const id = "ce6e7f12-d1cc-4286-a396-56b3ba86c57f"
 const rows = M.parseSessions(JSON.stringify([
@@ -84,10 +84,14 @@ console.log("ok")
   assert.strictEqual(r[0].group.kind, "pinned", "pinned header")
   assert.strictEqual(r[2].header, true, "day header after the pinned group")
   assert.strictEqual(M.filterSessions(ss, "websocket", false, "").length, 0)
-  assert.deepStrictEqual(M.filterSessions(ss, "websocket", false, "", { [a]: "…the websocket…" }).map(s => s.id), [a], "transcript hit lets a chat in")
+  assert.deepStrictEqual(M.filterSessions(ss, "websocket", false, "", { [a]: "…the websocket…" }).map(s => s.id), [a], "deep search lists exactly its hits")
+  assert.deepStrictEqual(M.filterSessions(ss, "newest", false, "", {}).map(s => s.id), [], "deep search ignores titles")
   assert.strictEqual(M.filterSessions(ss, "websocket @zzz", false, "", { [a]: "x" }).length, 0, "@folder still applies")
-  assert.strictEqual(M.matchedInTranscript(ss[0], "newest"), false)
-  assert.strictEqual(M.matchedInTranscript(ss[0], "websocket"), true)
+  const html = M.highlightHtml('<img src="x"> a&b\nnew', M.matchRanges('<img src="x"> a&b\nnew', "img"), "#aabbcc")
+  assert.ok(html.indexOf("<img") < 0 && html.indexOf("&lt;") === 0 + html.indexOf("&lt;"), "markup escaped")
+  assert.strictEqual(html, '&lt;<span style="background-color:#aabbcc">img</span> src=&quot;x&quot;&gt; a&amp;b<br>new')
+  assert.ok(M.highlightHtml("x", [], "red;}<b>").indexOf("<b>") < 0, "color is validated")
+  assert.strictEqual(M.highlightHtml("a b", [], "#000000", true), "a&nbsp;b")
   assert.strictEqual(M.textQuery("ab @proj"), "", "too short")
   assert.strictEqual(M.textQuery("Café  @proj  rápido"), "cafe rapido")
   assert.deepStrictEqual(M.parseHits('{"bad":"x","' + a + '":"a\\u0007b"}'), { [a]: "a b" })
