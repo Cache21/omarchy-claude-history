@@ -48,6 +48,9 @@ Item {
           required property var modelData
           kind: modelData.t
           body: modelData.x
+          lang: modelData.l || ""
+          header: modelData.h === true
+          stringTone: msg.claudeTone
           query: msg.query
           markColor: msg.markColor
           full: msg.full

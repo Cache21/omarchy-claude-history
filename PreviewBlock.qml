@@ -1,20 +1,28 @@
 import QtQuick
 import qs.Commons
+import qs.Commons as Commons
 import "Model.js" as Model
 
-// One block of a previewed message, as bin/claude-history preview cleaned it
-// out of the markdown: a paragraph, heading, list item, quote, code, a display
-// formula (flattened to one line) or table rows. Everything is plain text;
-// code, formulas and tables sit on a faint box, quotes behind a rule.
+// One block of a message, as bin/claude-history cleaned it out of the
+// markdown: a paragraph, heading, list item, quote, code, a display formula
+// (flattened to one line) or a table. Code, formulas and tables sit on a faint
+// box, quotes behind a rule.
+//
+// Bold, italic and `code` inside the text, comments and strings in code,
+// table cells and a search's highlighted words are drawn as rich text built by
+// Model.blockHtml, which escapes every character of the message first; a block
+// with none of those stays plain text.
 //
 // `fit` shrinks the block to its text, up to maxWidth, for a chat bubble.
-// With a `query`, its words are drawn behind a highlighter: the text is then
-// rich text built by Model.highlightHtml, which escapes all of it first.
 Item {
   id: block
 
   property string kind: "p"
   property string body: ""
+  // Code: its fence's language, shown in the box's corner. Table: whether
+  // the first row is a header.
+  property string lang: ""
+  property bool header: false
   property real maxWidth: Style.space(300)
   property bool fit: false
   property color foreground: Color.menu.text
@@ -22,17 +30,28 @@ Item {
   // In the reader: whole text, long code wrapped instead of cut.
   property bool full: false
   property string markColor: "#806020"
-
-  readonly property string shown: kind === "math" ? "ƒ  " + body : body
-  readonly property var marks: query !== "" ? Model.matchRanges(shown, query) : []
+  // Strings in code take Claude's warm tone.
+  property color stringTone: Commons.Color.warning
 
   readonly property bool boxed: kind === "code" || kind === "math" || kind === "table"
+  readonly property bool showLang: kind === "code" && lang !== ""
   readonly property real insetX: boxed ? Style.space(8) : (kind === "q" ? Style.space(10) : 0)
   readonly property real insetY: boxed ? Style.space(5) : 0
+  readonly property real langH: showLang ? langLabel.implicitHeight + Style.space(3) : 0
 
-  width: fit ? Math.min(maxWidth, label.implicitWidth + insetX * 2) : maxWidth
+  // Colors for the rich text, solid hex over the card's background.
+  function hexOf(c) { return Qt.tint(Color.menu.background, c).toString().slice(0, 7) }
+  readonly property var colors: ({
+    mark: markColor,
+    chip: hexOf(Qt.rgba(foreground.r, foreground.g, foreground.b, 0.13)),
+    comment: hexOf(Qt.rgba(foreground.r, foreground.g, foreground.b, 0.5)),
+    string: hexOf(Qt.rgba(stringTone.r, stringTone.g, stringTone.b, 0.9))
+  })
+  readonly property var rich: Model.blockHtml(kind, body, lang, header, query, colors)
+
+  width: fit ? Math.min(maxWidth, Math.max(label.implicitWidth, showLang ? langLabel.implicitWidth : 0) + insetX * 2) : maxWidth
   implicitWidth: width
-  height: label.height + insetY * 2
+  height: label.height + insetY * 2 + langH
   implicitHeight: height
 
   Rectangle {
@@ -49,21 +68,35 @@ Item {
     color: Qt.rgba(block.foreground.r, block.foreground.g, block.foreground.b, 0.3)
   }
 
+  // The code's language, small, at the top of its box.
+  Text {
+    id: langLabel
+    visible: block.showLang
+    x: block.insetX
+    y: block.insetY
+    textFormat: Text.PlainText
+    text: block.lang
+    color: block.foreground
+    opacity: 0.4
+    font.family: Style.font.family
+    font.pixelSize: Math.round(Style.font.caption * 0.9)
+    font.letterSpacing: 0.6
+  }
+
   Text {
     id: label
     x: block.insetX
-    y: block.insetY
+    y: block.insetY + block.langH
     width: block.width - block.insetX * 2
-    textFormat: block.marks.length ? Text.RichText : Text.PlainText
-    text: block.marks.length
-      ? Model.highlightHtml(block.shown, block.marks, block.markColor, block.kind === "code" || block.kind === "math")
-      : block.shown
+    textFormat: block.rich !== null ? Text.RichText : Text.PlainText
+    text: block.rich !== null ? block.rich : Model.plainOf(block.kind, block.body)
     wrapMode: block.full ? Text.WrapAtWordBoundaryOrAnywhere
       : block.kind === "code" || block.kind === "math" ? Text.NoWrap : Text.Wrap
     elide: Text.ElideRight
-    maximumLineCount: block.full ? 100000 : block.kind === "code" ? 8 : block.kind === "math" ? 1 : block.kind === "h" ? 2 : 6
+    maximumLineCount: block.full || block.kind === "table" ? 100000 : block.kind === "code" ? 8
+      : block.kind === "math" ? 1 : block.kind === "h" ? 2 : 6
     color: block.foreground
-    opacity: block.kind === "h" ? 1 : block.boxed || block.kind === "q" ? 0.72 : 0.88
+    opacity: block.kind === "h" ? 1 : block.boxed || block.kind === "q" ? 0.78 : 0.88
     font.family: Style.font.family
     font.pixelSize: block.boxed ? Style.font.caption : block.kind === "h" ? Style.font.body : Style.font.bodySmall
     font.bold: block.kind === "h"

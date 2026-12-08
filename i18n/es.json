@@ -81,5 +81,6 @@
   "help.read.preview": "Desplazar la vista previa de al lado",
   "help.read.open": "Abrir el chat entero; Esc vuelve",
   "help.read.page": "En el lector: de a una página (también ↑ ↓, Espacio)",
-  "help.read.ends": "En el lector: ir al primer o al último mensaje"
+  "help.read.ends": "En el lector: ir al primer o al último mensaje",
+  "you": "Vos"
 }

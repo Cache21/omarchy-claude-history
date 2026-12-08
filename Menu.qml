@@ -333,6 +333,14 @@ Item {
     readerList.positionViewAtEnd()
   }
 
+  // A message's time in the reader; with its day when that changed.
+  function messageTime(ts, prev) {
+    var d = new Date(ts)
+    var sameDay = prev && prev.ts && new Date(prev.ts).toDateString() === d.toDateString()
+    return sameDay ? d.toLocaleTimeString(root.labelLocale, "HH:mm")
+      : root.capitalized(d.toLocaleString(root.labelLocale, "ddd d MMM, HH:mm"))
+  }
+
   function scrollReader(delta) {
     var top = readerList.originY
     var max = top + Math.max(0, readerList.contentHeight - readerList.height)
@@ -636,9 +644,29 @@ Item {
           opacity: 0.12
         }
 
-        Row {
+        Text {
+          id: helpFooter
+          anchors.bottom: parent.bottom
+          anchors.horizontalCenter: parent.horizontalCenter
+          textFormat: Text.PlainText
+          text: "Claude history" + (root.manifest && root.manifest.version ? " " + root.manifest.version : "")
+            + "  ·  github.com/Cache21/omarchy-claude-history"
+          color: Color.menu.text
+          opacity: 0.35
+          font.family: Style.font.family
+          font.pixelSize: Style.font.caption
+        }
+
+        // The sections, centered in the space between the rule and the footer.
+        Item {
+          id: helpBody
           anchors.top: helpRule.bottom
-          anchors.topMargin: Style.space(18)
+          anchors.bottom: helpFooter.top
+          width: parent.width
+        }
+
+        Row {
+          anchors.centerIn: helpBody
           spacing: Style.space(48)
 
           Repeater {
@@ -805,21 +833,48 @@ Item {
           anchors.horizontalCenter: parent.horizontalCenter
           width: reader.column
           clip: true
-          spacing: Style.space(14)
+          spacing: 0
           boundsBehavior: Flickable.StopAtBounds
           model: root.readerData || []
           header: Item { width: 1; height: Style.space(14) }
           footer: Item { width: 1; height: Style.space(6) }
           onMovementStarted: readerGlide.stop()
 
-          delegate: ChatBubble {
+          // Who and when above each change of speaker; the same speaker's
+          // messages in a row sit closer, without repeating it.
+          delegate: Column {
+            id: readerItem
             required property var modelData
+            required property int index
+            readonly property var prev: index > 0 && root.readerData ? root.readerData[index - 1] : null
+            readonly property bool newSpeaker: !prev || prev.role !== modelData.role
+            readonly property bool mine: modelData.role === "user"
             width: readerList.width
-            message: modelData
-            full: true
-            claudeTone: root.claudeTone
-            query: root.readerQuery
-            markColor: root.markHex
+            topPadding: index === 0 ? 0 : newSpeaker ? Style.space(18) : Style.space(6)
+            spacing: Style.space(5)
+
+            Text {
+              visible: readerItem.newSpeaker
+              width: parent.width
+              horizontalAlignment: readerItem.mine ? Text.AlignRight : Text.AlignLeft
+              textFormat: Text.PlainText
+              text: (readerItem.mine ? strings.t("you") : "Claude")
+                + (readerItem.modelData.ts ? "  ·  " + root.messageTime(readerItem.modelData.ts, readerItem.prev) : "")
+              color: readerItem.mine ? root.accent : root.claudeTone
+              opacity: 0.8
+              font.family: Style.font.family
+              font.pixelSize: Style.font.caption
+              font.bold: true
+            }
+
+            ChatBubble {
+              width: parent.width
+              message: readerItem.modelData
+              full: true
+              claudeTone: root.claudeTone
+              query: root.readerQuery
+              markColor: root.markHex
+            }
           }
 
           NumberAnimation {
@@ -878,6 +933,28 @@ Item {
           Item {
             width: parent.width
             height: root.headerH
+
+            // In message search the whole field takes a warm tint, so the mode shows.
+            Rectangle {
+              anchors.fill: parent
+              anchors.leftMargin: -Style.space(8)
+              anchors.rightMargin: -Style.space(8)
+              radius: Style.cornerRadius
+              color: Qt.rgba(root.claudeTone.r, root.claudeTone.g, root.claudeTone.b, 0.09)
+              visible: root.deep || root.renaming
+            }
+
+            // A line under the field: faint when empty, full once there is text.
+            Rectangle {
+              anchors.bottom: parent.bottom
+              anchors.left: parent.left
+              anchors.right: parent.right
+              height: Math.max(2, Style.spacing.hairline * 2)
+              radius: height / 2
+              readonly property color tone: root.deep || root.renaming ? root.claudeTone : root.accent
+              color: tone
+              opacity: searchInput.text.length > 0 || root.renaming ? 0.85 : 0.3
+            }
 
             Text {
               id: searchIcon

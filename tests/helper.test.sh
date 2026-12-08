@@ -27,6 +27,6 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 "$h" transcript "$id" | grep -q "It races the close handshake." || fail "transcript as plain text"
 "$h" preview "$id" "handshake" | grep -q '"hit": true' || fail "preview marks the message a query lands on"
 "$h" preview "$id" | grep -q '"hit": true' && fail "no hit without a query"
-"$h" full "$id" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert len(d) == 2 and d[1]["blocks"][0]["x"] == "It races the close handshake."' || fail "full transcript as JSON"
+"$h" full "$id" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert len(d) == 2 and d[1]["blocks"][0]["x"] == "It races the \ufdd0close\ufdd1 handshake." and d[1]["ts"] == 0' || fail "full transcript as JSON"
 "$h" full "$id" "handshake" | grep -q '"hit": true' || fail "full marks the message a query lands on"
 echo "helper tests ok"

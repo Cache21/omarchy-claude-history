@@ -16,8 +16,10 @@ check 'length == 2'
 check '.[0].blocks[0].x == "hola"'   # tags are dropped, never rendered
 check '[.[1].blocks[].t] == ["h","p","math","li","q","table","code"]'
 check '.[1].blocks[0].x == "Título"'
-check '.[1].blocks[1].x == "Negrita y code con β₀ + y\u0302ᵢ, θ\u0302 ∼ N y Rⁿ."'
+check '.[1].blocks[1].x == "\ufdd0Negrita\ufdd1 y \ufdd4code\ufdd5 con β₀ + y\u0302ᵢ, θ\u0302 ∼ N y Rⁿ."'
 check '.[1].blocks[2].x == "(a)/(b) · x_c"'
-check '.[1].blocks[5].x == "a  ·  b\n1  ·  2"'
+check '.[1].blocks[5].x == "a\tb\n1\t2" and .[1].blocks[5].h == true'
+check '.[1].blocks[6].l == ""'
+check '[.[1].blocks[] | select(.t == "code")][0].x == "print(1)"'
 CLAUDE_CONFIG_DIR=$tmp "$here/bin/claude-history" preview 'bad;id' 2>/dev/null && { echo "FAIL: accepted a bad id"; exit 1; }
 echo ok

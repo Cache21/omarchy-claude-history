@@ -255,6 +255,7 @@ transcript_py() {
 # Kinds: p (paragraph), h (heading), li (list item), q (quote), code,
 # math (display formula, flattened to one line), table (one row per line).
 import json, re, sys, unicodedata
+from datetime import datetime
 MODE = sys.argv[2]
 QUERY = sys.argv[3][:200] if len(sys.argv) > 3 else ""
 
@@ -312,17 +313,26 @@ def tex(t):
     t = re.sub(r"\s+([,.;:)])", r"\1", t)
     return " ".join(t.split())
 
+# Inline emphasis survives as pairs of Unicode noncharacters, which never occur
+# in real text (any in the input are dropped first); the panel turns them into
+# bold, italic and code chips. B/b bold, I/i italic, C/c code.
+MB, Mb, MI, Mi, MC, Mc = "\ufdd0", "\ufdd1", "\ufdd2", "\ufdd3", "\ufdd4", "\ufdd5"
+MARKS = re.compile("[\ufdd0-\ufdef]")
+
 def inline(t):
     t = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", t)          # images -> alt text
     t = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", t)           # links -> text
-    t = re.sub(r"(\*\*|__)(.+?)\1", r"\2", t)                # bold
-    t = re.sub(r"(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?!\w)", r"\1", t)  # italic
-    t = re.sub(r"`([^`]+)`", r"\1", t)                       # inline code
+    # Inline code first, its * and _ hidden from the emphasis rules below.
+    t = re.sub(r"`([^`]+)`", lambda m: MC + m.group(1).replace("*", "\ufdd6").replace("_", "\ufdd7") + Mc, t)
+    t = re.sub(r"(\*\*|__)(.+?)\1", lambda m: MB + m.group(2) + Mb, t)                 # bold
+    t = re.sub(r"(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?!\w)", lambda m: MI + m.group(1) + Mi, t)  # italic
+    t = t.replace("\ufdd6", "*").replace("\ufdd7", "_")
     t = re.sub(r"\$([^$\n]+)\$", lambda m: tex(m.group(1)), t)  # inline math
     t = re.sub(r"<[^>\n]{1,80}>", "", t)                     # stray tags
     return " ".join(t.split())
 
 def blocks_of(text, focus=""):
+    text = MARKS.sub("", text)
     out, para = [], []
     def flush():
         if para:
@@ -333,11 +343,12 @@ def blocks_of(text, focus=""):
     while i < len(lines):
         raw = lines[i]; line = raw.strip()
         if line.startswith("```"):
+            lang = re.match(r"```\s*([\w+#.-]{1,20})", line)
             flush(); body = []; i += 1
             while i < len(lines) and not lines[i].strip().startswith("```"):
                 body.append(lines[i].rstrip()); i += 1
             if len(body) > 8 and MODE == "preview": body = body[:8] + ["…"]
-            out.append({"t": "code", "x": "\n".join(body)})
+            out.append({"t": "code", "x": "\n".join(body), "l": lang.group(1).lower() if lang else ""})
         elif line.startswith("$$"):
             flush(); body = [line[2:]]
             if not (len(line) > 2 and line.endswith("$$")):
@@ -357,11 +368,14 @@ def blocks_of(text, focus=""):
             out.append({"t": "li", "x": (m.group(1) + " " + inline(m.group(2))) if m else "• " + inline(line[1:])})
         elif line.startswith("|"):
             flush()
-            if not re.match(r"^\|[\s:|-]+\|?$", line):
-                cells = [inline(c) for c in line.strip("|").split("|")]
-                row = "  ·  ".join(c for c in cells if c)
+            # Rows by line, cells by tab; a separator under the first row makes it a header.
+            if re.match(r"^\|[\s:|-]+\|?$", line):
+                if out and out[-1]["t"] == "table" and "\n" not in out[-1]["x"]:
+                    out[-1]["h"] = True
+            else:
+                row = "\t".join(inline(c).replace("\t", " ") for c in line.strip().strip("|").split("|"))
                 if out and out[-1]["t"] == "table": out[-1]["x"] += "\n" + row
-                else: out.append({"t": "table", "x": row})
+                else: out.append({"t": "table", "x": row, "h": False})
         elif re.match(r"^(-{3,}|\*{3,}|_{3,})$", line) or not line:
             flush()
         else:
@@ -377,7 +391,7 @@ def blocks_of(text, focus=""):
             pos = fold(b["x"]).find(focus)
             if len(b["x"]) > MAX_CHARS and pos > MAX_CHARS - 200:
                 cut = max(0, pos - 160)
-                out[at] = {"t": b["t"], "x": "…" + b["x"][cut:]}
+                out[at] = dict(b, x="…" + b["x"][cut:])
             start = max(0, at - 1)
             out = ([{"t": "p", "x": "…"}] if start > 0 else []) + out[start:]
     # Bound the message: whole blocks while they fit, then an ellipsis.
@@ -387,7 +401,7 @@ def blocks_of(text, focus=""):
         if len(kept) >= MAX_BLOCKS or used >= MAX_CHARS:
             kept.append({"t": "p", "x": "…"}); break
         if used + len(b["x"]) > MAX_CHARS:
-            b = {"t": b["t"], "x": b["x"][: MAX_CHARS - used].rstrip() + "…"}
+            b = dict(b, x=b["x"][: MAX_CHARS - used].rstrip() + "…")
         kept.append(b); used += len(b["x"])
     return kept
 
@@ -415,10 +429,15 @@ with open(sys.argv[1], encoding="utf-8", errors="replace") as f:
         if not text.strip() or text.lstrip().startswith("<"):
             continue
         role = e["type"]
+        ts = 0
+        try:
+            ts = int(datetime.fromisoformat(str(e.get("timestamp")).replace("Z", "+00:00")).timestamp() * 1000)
+        except (TypeError, ValueError):
+            pass
         if msgs and msgs[-1]["role"] == role == "assistant":
             msgs[-1]["text"] += "\n\n" + text
         else:
-            msgs.append({"role": role, "text": text})
+            msgs.append({"role": role, "text": text, "ts": ts})
         if len(msgs) > 4 * MAX_MESSAGES and not WORDS:
             msgs = msgs[-MAX_MESSAGES:]
 if MODE == "full":
@@ -429,7 +448,7 @@ if MODE == "full":
             if all(w in fold(" ".join(m["text"].split())) for w in WORDS):
                 hit = k
                 break
-    json.dump([{"role": m["role"], "hit": k == hit, "blocks": blocks_of(m["text"])}
+    json.dump([{"role": m["role"], "hit": k == hit, "ts": m["ts"], "blocks": blocks_of(m["text"])}
                for k, m in enumerate(msgs)][-MAX_MESSAGES:], sys.stdout, ensure_ascii=False)
 elif MODE == "preview":
     # With a query: the first message holding every word, a few on each side.
@@ -444,7 +463,7 @@ elif MODE == "preview":
         window = range(max(0, hit - 3), min(len(msgs), hit + 4))
     else:
         window = range(max(0, len(msgs) - MAX_MESSAGES), len(msgs))
-    json.dump([{"role": msgs[k]["role"], "hit": k == hit,
+    json.dump([{"role": msgs[k]["role"], "hit": k == hit, "ts": msgs[k]["ts"],
                 "blocks": blocks_of(msgs[k]["text"], FOCUS if k == hit else "")} for k in window],
               sys.stdout, ensure_ascii=False)
 else:
@@ -454,7 +473,7 @@ else:
     for m in msgs:
         out.write("\n━━ " + ("You" if m["role"] == "user" else "Claude") + " " + "━" * 60 + "\n\n")
         for b in blocks_of(m["text"]):
-            x = ctl.sub("", b["x"])
+            x = ctl.sub("", MARKS.sub("", b["x"]).replace("\t", "  │  ") if b["t"] == "table" else MARKS.sub("", b["x"]))
             if b["t"] in ("code", "table"):
                 out.write("\n".join("    " + l for l in x.split("\n")) + "\n\n")
             elif b["t"] == "math":

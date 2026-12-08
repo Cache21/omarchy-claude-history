@@ -81,5 +81,6 @@
   "help.read.preview": "Scroll the preview beside the list",
   "help.read.open": "Open the whole chat; Esc comes back",
   "help.read.page": "In the reader: a page at a time (also ↑ ↓, Space)",
-  "help.read.ends": "In the reader: jump to the first or last message"
+  "help.read.ends": "In the reader: jump to the first or last message",
+  "you": "You"
 }

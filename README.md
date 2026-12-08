@@ -28,6 +28,8 @@ your **Claude Code chat history** and lets you **resume** any chat from the keyb
   opens on that message, outlined, with the words highlighted.
 - **Rename** a chat (`Ctrl+E`), with the same `custom-title` entry Claude Code's
   `/rename` writes, and **pin** chats to the top (`Ctrl+S`).
+- Messages keep their **bold**, *italics* and `inline code`; code blocks show their
+  language with comments and strings tinted, and tables are drawn as tables.
 - Scroll the preview (`Ctrl+↑/↓`) or open the **whole conversation** in the reader
   (`Ctrl+O`): the same bubbles across the card, opened on the newest message, or on
   the one a message search found.

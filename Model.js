@@ -193,9 +193,11 @@ function parsePreview(text, maxMessages, maxBlocks, maxChars) {
       var b = m.blocks[j]
       if (!b || BLOCK_KINDS.indexOf(b.t) < 0) continue
       var x = String(b.x || "").slice(0, maxChars)
-      if (x) blocks.push({ t: b.t, x: x })
+      var lang = typeof b.l === "string" && /^[\w+#.-]{1,20}$/.test(b.l) ? b.l : ""
+      if (x) blocks.push({ t: b.t, x: x, l: lang, h: b.h === true })
     }
-    if (blocks.length) out.push({ role: m.role, hit: m.hit === true, blocks: blocks })
+    var ts = Number(m.ts)
+    if (blocks.length) out.push({ role: m.role, hit: m.hit === true, ts: isFinite(ts) && ts > 0 ? ts : 0, blocks: blocks })
   }
   return out
 }
@@ -285,3 +287,130 @@ function payloadQuery(payloadJson) {
   if (!data || typeof data.query !== "string") return ""
   return data.query.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 200)
 }
+
+// ---- rich blocks ------------------------------------------------------------
+// The helper keeps inline emphasis as pairs of Unicode noncharacters:
+// U+FDD0/1 bold, U+FDD2/3 italic, U+FDD4/5 code. splitInline() takes them out,
+// leaving the plain text and where each kind applies.
+function splitInline(text) {
+  text = String(text || "")
+  var plain = "", spans = [], open = {}
+  var kinds = { "\ufdd0": ["b", true], "\ufdd1": ["b", false], "\ufdd2": ["i", true],
+                "\ufdd3": ["i", false], "\ufdd4": ["c", true], "\ufdd5": ["c", false] }
+  for (var i = 0; i < text.length; i++) {
+    var ch = text.charAt(i), k = kinds[ch]
+    if (k) {
+      if (k[1]) open[k[0]] = plain.length
+      else if (open[k[0]] !== undefined) {
+        if (plain.length > open[k[0]]) spans.push({ start: open[k[0]], end: plain.length, kind: k[0] })
+        delete open[k[0]]
+      }
+    } else if (ch >= "\ufdd0" && ch <= "\ufdef") {
+      continue
+    } else plain += ch
+  }
+  return { plain: plain, spans: spans }
+}
+
+// Comments and strings in a code block: [{start, end, kind: "comment"|"string"}].
+// A small tokenizer, not a highlighter: enough to tell what is not code.
+var HASH_LANGS = ["python", "py", "bash", "sh", "zsh", "fish", "shell", "console", "yaml", "yml", "toml",
+                  "ruby", "rb", "perl", "r", "conf", "ini", "dockerfile", "make", "makefile", "nix", "elixir"]
+var SLASH_LANGS = ["js", "javascript", "ts", "typescript", "tsx", "jsx", "c", "cpp", "c++", "h", "hpp", "java",
+                   "kotlin", "swift", "go", "rust", "rs", "qml", "css", "scss", "dart", "zig", "php", "cs", "json5"]
+var DASH_LANGS = ["sql", "lua", "haskell", "hs"]
+
+function codeSpans(text, lang) {
+  lang = String(lang || "").toLowerCase()
+  var comment
+  if (HASH_LANGS.indexOf(lang) >= 0) comment = "#[^\\n]*"
+  else if (SLASH_LANGS.indexOf(lang) >= 0) comment = "//[^\\n]*|/\\*[\\s\\S]*?\\*/"
+  else if (DASH_LANGS.indexOf(lang) >= 0) comment = "--[^\\n]*"
+  else comment = "(?:^|\\s)#[^\\n]*|//[^\\n]*"
+  var re = new RegExp("(" + comment + ")|(\"(?:[^\"\\\\\\n]|\\\\.)*\"|'(?:[^'\\\\\\n]|\\\\.)*')", "gm")
+  var spans = [], m
+  while ((m = re.exec(text)) !== null) {
+    if (m[0].length === 0) { re.lastIndex++; continue }
+    spans.push({ start: m.index, end: m.index + m[0].length, kind: m[1] !== undefined ? "comment" : "string" })
+  }
+  return spans
+}
+
+function escapeHtml(t, preserveSpaces) {
+  t = String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
+  if (preserveSpaces) t = t.replace(/ /g, "&nbsp;")
+  return t.replace(/\n/g, "<br>")
+}
+
+function safeHex(c, fallback) { return /^#[0-9a-fA-F]{6}$/.test(String(c)) ? String(c) : fallback }
+
+// Plain text plus styled ranges as rich-text markup. Every character of the
+// text is escaped; the only markup is the spans built here from fixed styles.
+// colors: { mark, chip, comment, string }.
+function styledHtml(plain, spans, colors, preserveSpaces) {
+  var cuts = [0, plain.length]
+  for (var i = 0; i < spans.length; i++) cuts.push(spans[i].start, spans[i].end)
+  cuts = cuts.filter(function(v, k, a) { return v >= 0 && v <= plain.length && a.indexOf(v) === k })
+             .sort(function(a, b) { return a - b })
+  var mark = safeHex(colors.mark, "#806020"), chip = safeHex(colors.chip, "#333344")
+  var comment = safeHex(colors.comment, "#777788"), str = safeHex(colors.string, "#c08060")
+  var out = ""
+  for (var c = 0; c + 1 < cuts.length; c++) {
+    var a = cuts[c], b = cuts[c + 1]
+    if (b <= a) continue
+    var on = {}
+    for (var j = 0; j < spans.length; j++) if (spans[j].start <= a && spans[j].end >= b) on[spans[j].kind] = true
+    var style = []
+    if (on.b) style.push("font-weight:bold")
+    if (on.i || on.comment) style.push("font-style:italic")
+    if (on.comment) style.push("color:" + comment)
+    else if (on.string) style.push("color:" + str)
+    if (on.mark) style.push("background-color:" + mark)
+    else if (on.c) style.push("background-color:" + chip)
+    var body = escapeHtml(plain.slice(a, b), preserveSpaces || on.c)
+    out += style.length ? '<span style="' + style.join(";") + '">' + body + "</span>" : body
+  }
+  return out
+}
+
+// A preview block as rich text, or null when plain text says it all.
+// kind/body/lang/header as the helper sent them; query highlights its words.
+function blockHtml(kind, body, lang, header, query, colors) {
+  if (kind === "table") {
+    var rows = String(body || "").split("\n"), html = '<table cellspacing="0" cellpadding="4">'
+    for (var r = 0; r < rows.length; r++) {
+      html += "<tr>"
+      var cells = rows[r].split("\t")
+      for (var k = 0; k < cells.length; k++) {
+        var cell = splitInline(cells[k].trim())
+        var cs = cell.spans.slice()
+        if (header && r === 0) cs.push({ start: 0, end: cell.plain.length, kind: "b" })
+        if (query) {
+          var mr = matchRanges(cell.plain, query)
+          for (var q = 0; q < mr.length; q++) cs.push({ start: mr[q].start, end: mr[q].end, kind: "mark" })
+        }
+        html += "<td>" + styledHtml(cell.plain, cs, colors, false) + "</td>"
+      }
+      html += "</tr>"
+    }
+    return html + "</table>"
+  }
+  var code = kind === "code"
+  var parts = code ? { plain: String(body || ""), spans: codeSpans(String(body || ""), lang) } : splitInline(body)
+  var plain = (kind === "math" ? "ƒ  " : "") + parts.plain
+  var shift = kind === "math" ? 3 : 0
+  var spans = parts.spans.map(function(sp) { return { start: sp.start + shift, end: sp.end + shift, kind: sp.kind } })
+  if (query) {
+    var marks = matchRanges(plain, query)
+    for (var m = 0; m < marks.length; m++) spans.push({ start: marks[m].start, end: marks[m].end, kind: "mark" })
+  }
+  if (spans.length === 0) return null
+  return styledHtml(plain, spans, colors, code || kind === "math")
+}
+
+// The block's text with the markers taken out, for plain display.
+function plainOf(kind, body) {
+  if (kind === "table") return String(body || "").split("\n").map(function(r) { return splitInline(r).plain.split("\t").join("  ·  ") }).join("\n")
+  return (kind === "math" ? "ƒ  " : "") + (kind === "code" ? String(body || "") : splitInline(body).plain)
+}
+
