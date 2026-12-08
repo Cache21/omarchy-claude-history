@@ -117,6 +117,12 @@ Item {
     0.467 * 0.65 + Commons.Color.warning.g * 0.35,
     0.341 * 0.65 + Commons.Color.warning.b * 0.35, 1)
 
+  // Gold for the pinned header: a fixed gold pulled toward the theme's yellow.
+  readonly property color goldTone: Qt.rgba(
+    0.878 * 0.6 + Commons.Color.warning.r * 0.4,
+    0.690 * 0.6 + Commons.Color.warning.g * 0.4,
+    0.251 * 0.6 + Commons.Color.warning.b * 0.4, 1)
+
   readonly property int pad: Style.spacing.panelPadding
   readonly property int rowH: Math.max(Style.space(50), Style.font.body + Style.font.caption + Style.space(20))
   readonly property int groupH: Style.font.caption + Style.space(16)
@@ -775,14 +781,30 @@ Item {
                   anchors.leftMargin: Style.space(14)
                   anchors.rightMargin: Style.space(14)
 
+                  readonly property bool pinnedGroup: row.modelData.header && row.modelData.group.kind === "pinned"
+                  readonly property color tone: pinnedGroup ? root.goldTone : root.claudeTone
+
+                  Text {
+                    id: groupStar
+                    visible: parent.pinnedGroup
+                    anchors.left: parent.left
+                    anchors.verticalCenter: groupText.verticalCenter
+                    textFormat: Text.PlainText
+                    text: "󰓎"
+                    color: parent.tone
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.bodySmall
+                  }
+
                   Text {
                     id: groupText
-                    anchors.left: parent.left
+                    anchors.left: parent.pinnedGroup ? groupStar.right : parent.left
+                    anchors.leftMargin: parent.pinnedGroup ? Style.space(6) : 0
                     anchors.bottom: parent.bottom
                     anchors.bottomMargin: Style.space(4)
                     textFormat: Text.PlainText
                     text: row.modelData.header ? root.groupLabel(row.modelData.group).toUpperCase() : ""
-                    color: root.claudeTone
+                    color: parent.tone
                     font.family: Style.font.family
                     font.pixelSize: Style.font.caption
                     font.letterSpacing: 1.2
@@ -795,7 +817,7 @@ Item {
                     anchors.right: parent.right
                     anchors.verticalCenter: groupText.verticalCenter
                     height: Style.spacing.hairline
-                    color: Qt.rgba(root.claudeTone.r, root.claudeTone.g, root.claudeTone.b, 0.3)
+                    color: Qt.rgba(parent.tone.r, parent.tone.g, parent.tone.b, 0.3)
                   }
                 }
 
