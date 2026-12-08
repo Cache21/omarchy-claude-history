@@ -31,6 +31,7 @@ function parseSessions(text) {
       prompts: Math.max(0, Math.floor(Number(s.prompts) || 0)),
       resumable: s.resumable === true,
       running: s.running === true,
+      pinned: s.pinned === true,
       haystack: fold([s.title, s.prompt, s.projectShort].join(" ")),
       projectKey: fold(s.projectShort || s.project)
     })
@@ -40,20 +41,73 @@ function parseSessions(text) {
 
 // Every word of the query must appear somewhere in the session's text, and
 // every "@word" in its project folder. `project` (exact path, or "") pins one
-// project, as Ctrl+P and the terminal's folder do.
-function filterSessions(sessions, query, showArchived, project) {
+// project, as Ctrl+P and the terminal's folder do. `hits` ({id: snippet}, from
+// the transcript search) lets a chat in when its messages hold the words even
+// though its title and prompts don't. Pinned chats come first.
+function filterSessions(sessions, query, showArchived, project, hits) {
   var words = fold(query).split(/\s+/).filter(function(w) { return w.length > 0 })
   var text = [], places = []
   for (var i = 0; i < words.length; i++) {
     if (words[i].charAt(0) === "@") { if (words[i].length > 1) places.push(words[i].slice(1)) }
     else text.push(words[i])
   }
-  return (sessions || []).filter(function(s) {
+  var found = (sessions || []).filter(function(s) {
     if (!showArchived && !s.resumable) return false
     if (project && s.project !== project) return false
-    for (var i = 0; i < text.length; i++) if (s.haystack.indexOf(text[i]) < 0) return false
     for (var j = 0; j < places.length; j++) if (s.projectKey.indexOf(places[j]) < 0) return false
+    for (var i = 0; i < text.length; i++)
+      if (s.haystack.indexOf(text[i]) < 0) return !!hits && hits[s.id] !== undefined
     return true
+  })
+  return found.filter(function(s) { return s.pinned }).concat(found.filter(function(s) { return !s.pinned }))
+}
+
+// The words of a query that search text (not "@folder"), joined; what the
+// transcript search runs on. "" when too short to be worth a search.
+function textQuery(query) {
+  var words = fold(query).split(/\s+/).filter(function(w) { return w.length > 0 && w.charAt(0) !== "@" })
+  var joined = words.join(" ")
+  return joined.replace(/ /g, "").length >= 3 ? joined : ""
+}
+
+// The transcript search's JSON, bounded: {id: snippet}.
+function parseHits(text) {
+  var data
+  try { data = JSON.parse(String(text || "")) } catch (e) { return ({}) }
+  if (!data || typeof data !== "object" || Array.isArray(data)) return ({})
+  var uuid = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
+  var out = {}, n = 0
+  for (var id in data) {
+    if (!uuid.test(id) || typeof data[id] !== "string") continue
+    out[id] = data[id].replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 160)
+    if (++n >= 500) break
+  }
+  return out
+}
+
+// Whether a chat is listed only because its messages matched: its own title
+// and prompts don't hold every searched word.
+function matchedInTranscript(session, query) {
+  var words = fold(query).split(/\s+/).filter(function(w) { return w.length > 0 && w.charAt(0) !== "@" })
+  for (var i = 0; i < words.length; i++) if (session.haystack.indexOf(words[i]) < 0) return true
+  return false
+}
+
+// A title typed for a chat, cleaned like the helper cleans it; "" for none.
+function cleanTitle(text) {
+  return String(text || "").replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").split(/\s+/)
+    .filter(function(w) { return w.length > 0 }).join(" ").slice(0, 200)
+}
+
+// A copy of `sessions` with one chat changed, its search text kept in step.
+function withSession(sessions, id, changes) {
+  return (sessions || []).map(function(s) {
+    if (s.id !== id) return s
+    var c = {}
+    for (var k in s) c[k] = s[k]
+    for (var k2 in changes) c[k2] = changes[k2]
+    c.haystack = fold([c.title, c.prompt, c.projectShort].join(" "))
+    return c
   })
 }
 
@@ -114,7 +168,7 @@ function parsePreview(text) {
   try { data = JSON.parse(String(text || "")) } catch (e) { return [] }
   if (!Array.isArray(data)) return []
   var out = []
-  for (var i = Math.max(0, data.length - 8); i < data.length; i++) {
+  for (var i = Math.max(0, data.length - 20); i < data.length; i++) {
     var m = data[i]
     if (!m || (m.role !== "user" && m.role !== "assistant") || !Array.isArray(m.blocks)) continue
     var blocks = []
@@ -151,13 +205,15 @@ function dayGroup(timestamp, now) {
            sameYear: d.getFullYear() === n.getFullYear() }
 }
 
-// The list as drawn: a header row before each day group, then its chats.
+// The list as drawn: a header row before each day group, then its chats;
+// pinned chats (first in `sessions`) under a "pinned" header of their own.
 // Session rows carry their index into `sessions`, which is what the keyboard
 // selection counts in.
 function buildRows(sessions, now) {
   var rows = [], last = ""
   for (var i = 0; i < (sessions || []).length; i++) {
-    var g = dayGroup(sessions[i].last, now)
+    var g = sessions[i].pinned ? { key: "pinned", kind: "pinned", ts: sessions[i].last }
+                               : dayGroup(sessions[i].last, now)
     if (g.key !== last) { rows.push({ header: true, group: g, sessionIndex: -1 }); last = g.key }
     rows.push({ header: false, group: g, session: sessions[i], sessionIndex: i })
   }

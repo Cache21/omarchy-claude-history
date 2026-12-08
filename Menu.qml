@@ -10,6 +10,11 @@
 // running), Shift+Enter copies the resume command, Ctrl+H shows chats whose
 // transcript is gone, Escape clears the search and then closes.
 //
+// Ctrl+E renames the selected chat, Ctrl+S pins it to the top, Ctrl+Up/Down
+// scroll its preview and Ctrl+O opens its whole transcript in a pager. A
+// search of three or more letters also looks inside the transcripts: chats
+// found only there show the matching words under their title.
+//
 // Opened over a terminal, it starts on that terminal's project tab.
 //
 // Lifecycle: the host calls open(payloadJson) after
@@ -45,6 +50,20 @@ Item {
   // has not moved yet must not steal the selection from the keyboard.
   property point pointerOrigin: Qt.point(-1, -1)
 
+  // Renaming the selected chat in place of the search field.
+  property bool renaming: false
+  // A chat to keep selected after it moves (pinning sends it to the top).
+  property string pendingSelectId: ""
+
+  // Transcript search: hits ({id: snippet}) for hitsQuery, the text part of
+  // the query they were searched for; only applied while it still matches.
+  property var hits: ({})
+  property string hitsQuery: ""
+  property bool searchPending: false
+  readonly property string textQuery: Model.textQuery(query)
+  readonly property bool hitsCurrent: textQuery !== "" && hitsQuery === textQuery
+  readonly property bool searching: textQuery !== "" && !hitsCurrent
+
   // The terminal's folder is read on every open; it picks a tab once the
   // list it is matched against has arrived too.
   property string terminalFolder: ""
@@ -56,7 +75,8 @@ Item {
 
   readonly property var tabs: Model.projectTabs(sessions, showArchived)
   readonly property string projectFilter: tabIndex > 0 && tabIndex < tabs.length ? tabs[tabIndex].project : ""
-  readonly property var visibleSessions: Model.filterSessions(sessions, query, showArchived, projectFilter)
+  readonly property var visibleSessions: Model.filterSessions(sessions, query, showArchived, projectFilter,
+                                                               hitsCurrent ? hits : null)
   readonly property var rows: Model.buildRows(visibleSessions, now)
   readonly property int selectedRow: Model.rowIndexOf(rows, selectedIndex)
   readonly property var selected: visibleSessions.length > 0
@@ -96,10 +116,17 @@ Item {
 
   Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
-  onQueryChanged: selectedIndex = 0
+  onQueryChanged: { selectedIndex = 0; searchTimer.restart() }
   onTabIndexChanged: { selectedIndex = 0; tabStrip.positionViewAtIndex(tabIndex, ListView.Contain) }
   onTabsChanged: if (tabIndex >= tabs.length) tabIndex = 0
-  onVisibleSessionsChanged: if (selectedIndex >= visibleSessions.length) selectedIndex = 0
+  onVisibleSessionsChanged: {
+    if (pendingSelectId !== "") {
+      for (var i = 0; i < visibleSessions.length; i++)
+        if (visibleSessions[i].id === pendingSelectId) { selectedIndex = i; break }
+      pendingSelectId = ""
+    }
+    if (selectedIndex >= visibleSessions.length) selectedIndex = 0
+  }
   onSelectedChanged: if (root.opened) previewTimer.restart()
   onSelectedRowChanged: root.revealSelection()
 
@@ -124,7 +151,7 @@ Item {
     Qt.callLater(function() { searchInput.forceActiveFocus() })
     previewTimer.restart()
   }
-  function close() { root.opened = false }
+  function close() { root.renaming = false; root.opened = false }
   function ping() { return "ok" }
 
   function applyContext() {
@@ -163,6 +190,58 @@ Item {
     root.flash(strings.t("note.copied"))
   }
 
+  function runSearch() {
+    var q = root.textQuery
+    if (q === "" || q === root.hitsQuery) return
+    if (searchProc.running) { root.searchPending = true; return }
+    searchProc.q = q
+    searchProc.command = [root.scriptPath, "search", q]
+    searchProc.running = true
+  }
+
+  function startRename() {
+    var s = root.selected
+    if (!s) return
+    if (!s.resumable) { root.flash(strings.t("note.archived")); return }
+    root.renaming = true
+    renameInput.text = Model.isUntitled(s) ? "" : s.title
+    renameInput.selectAll()
+    renameInput.forceActiveFocus()
+  }
+
+  function finishRename(save) {
+    var s = root.selected
+    var title = Model.cleanTitle(renameInput.text)
+    root.renaming = false
+    searchInput.forceActiveFocus()
+    if (!save || !s || title === "" || title === s.title) return
+    root.sessions = Model.withSession(root.sessions, s.id, { title: title })
+    Quickshell.execDetached([root.scriptPath, "rename", s.id, title])
+    root.flash(strings.t("note.renamed"))
+  }
+
+  function togglePin() {
+    var s = root.selected
+    if (!s) return
+    root.pendingSelectId = s.id
+    root.sessions = Model.withSession(root.sessions, s.id, { pinned: !s.pinned })
+    Quickshell.execDetached([root.scriptPath, "pin", s.id])
+    root.flash(strings.t(s.pinned ? "note.unpinned" : "note.pinned"))
+  }
+
+  function scrollPreview(direction) {
+    var max = Math.max(0, previewScroll.contentHeight - previewScroll.height)
+    previewScroll.contentY = Math.max(0, Math.min(max, previewScroll.contentY + direction * previewScroll.height * 0.6))
+  }
+
+  function readTranscript() {
+    var s = root.selected
+    if (!s) return
+    if (!s.resumable) { root.flash(strings.t("note.archived")); return }
+    Quickshell.execDetached([root.scriptPath, "read", s.id])
+    root.close()
+  }
+
   function flash(text) {
     root.note = text
     noteTimer.restart()
@@ -189,6 +268,7 @@ Item {
     if (!group) return ""
     if (group.kind === "today") return strings.t("day.today")
     if (group.kind === "yesterday") return strings.t("day.yesterday")
+    if (group.kind === "pinned") return strings.t("day.pinned")
     var d = new Date(group.ts)
     if (group.kind === "weekday") return capitalized(root.labelLocale.standaloneDayName(d.getDay(), Locale.LongFormat))
     var month = capitalized(root.labelLocale.standaloneMonthName(d.getMonth(), Locale.LongFormat))
@@ -198,12 +278,16 @@ Item {
   // Within a recent day the header says the day, so the row says the time.
   function rowTime(session, group) {
     var d = new Date(session.last)
-    return group && group.kind === "month"
+    var olderPin = group && group.kind === "pinned" && Model.dayGroup(session.last, root.now).kind !== "today"
+    return group && (group.kind === "month" || olderPin)
       ? d.toLocaleDateString(root.labelLocale, "d MMM")
       : d.toLocaleTimeString(root.labelLocale, "HH:mm")
   }
 
   function rowSubtitle(session) {
+    // Found only inside its messages: show where.
+    if (root.hitsCurrent && root.hits[session.id] !== undefined && Model.matchedInTranscript(session, root.query))
+      return "“" + root.hits[session.id] + "”"
     var parts = []
     if (Model.isUntitled(session)) parts.push(session.title)
     if (!session.resumable) parts.push(strings.t("archived"))
@@ -216,7 +300,15 @@ Item {
     var ctrl = !!(e.modifiers & Qt.ControlModifier)
     var shift = !!(e.modifiers & Qt.ShiftModifier)
     var key = e.key
-    if (key === Qt.Key_Escape) {
+    if (ctrl && (key === Qt.Key_Up || key === Qt.Key_Down)) {
+      root.scrollPreview(key === Qt.Key_Up ? -1 : 1)
+    } else if (ctrl && key === Qt.Key_E) {
+      root.startRename()
+    } else if (ctrl && key === Qt.Key_S) {
+      root.togglePin()
+    } else if (ctrl && key === Qt.Key_O) {
+      root.readTranscript()
+    } else if (key === Qt.Key_Escape) {
       if (searchInput.text.length) searchInput.text = ""
       else root.close()
     } else if (key === Qt.Key_Tab || key === Qt.Key_Backtab) {
@@ -236,6 +328,8 @@ Item {
       root.showArchived = !root.showArchived
     } else if (ctrl && key === Qt.Key_R) {
       root.previewCache = ({})
+      root.hitsQuery = ""
+      root.runSearch()
       if (!listProc.running) listProc.running = true
     } else {
       return
@@ -292,7 +386,19 @@ Item {
     }
   }
 
+  Process {
+    id: searchProc
+    property string q: ""
+    stdout: StdioCollector { id: searchOut }
+    onExited: function(code) {
+      root.hits = code === 0 ? Model.parseHits(searchOut.text) : ({})
+      root.hitsQuery = searchProc.q
+      if (root.searchPending) { root.searchPending = false; root.runSearch() }
+    }
+  }
+
   Timer { id: previewTimer; interval: 90; onTriggered: root.loadPreview() }
+  Timer { id: searchTimer; interval: 220; onTriggered: root.runSearch() }
   Timer { id: noteTimer; interval: 2600; onTriggered: root.note = "" }
 
   // A vertical or horizontal fade into the card's background, for the edges
@@ -363,8 +469,8 @@ Item {
               anchors.left: parent.left
               anchors.verticalCenter: parent.verticalCenter
               textFormat: Text.PlainText
-              text: "󱅳"
-              color: root.accent
+              text: root.renaming ? "󰏫" : "󱅳"
+              color: root.renaming ? root.claudeTone : root.accent
               font.family: Style.font.family
               font.pixelSize: Style.font.subtitle
             }
@@ -374,7 +480,9 @@ Item {
               anchors.right: parent.right
               anchors.verticalCenter: parent.verticalCenter
               textFormat: Text.PlainText
-              text: strings.tn("count", root.visibleSessions.length).arg(Commons.I18n.formatNumber(root.visibleSessions.length))
+              text: root.renaming ? strings.t("rename.title")
+                : root.searching ? strings.t("searching")
+                : strings.tn("count", root.visibleSessions.length).arg(Commons.I18n.formatNumber(root.visibleSessions.length))
               color: Color.menu.text
               opacity: 0.45
               font.family: Style.font.family
@@ -384,7 +492,7 @@ Item {
             Text {
               anchors.fill: searchInput
               verticalAlignment: Text.AlignVCenter
-              visible: searchInput.text.length === 0 && !searchInput.preeditText
+              visible: !root.renaming && searchInput.text.length === 0 && !searchInput.preeditText
               textFormat: Text.PlainText
               elide: Text.ElideRight
               text: strings.t("placeholder")
@@ -394,8 +502,33 @@ Item {
               font.pixelSize: Style.font.subtitle
             }
 
+            // Renaming: the field holds the chat's title instead of the search.
+            TextInput {
+              id: renameInput
+              visible: root.renaming
+              anchors.fill: searchInput
+              verticalAlignment: TextInput.AlignVCenter
+              clip: true
+              color: Color.menu.text
+              font.family: Style.font.family
+              font.pixelSize: Style.font.subtitle
+              selectByMouse: true
+              selectionColor: Color.menu.selectedBackground
+              maximumLength: 200
+              activeFocusOnTab: false
+              Keys.priority: Keys.BeforeItem
+              Keys.onPressed: function(e) {
+                if (e.key === Qt.Key_Escape) root.finishRename(false)
+                else if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter) root.finishRename(true)
+                else if (e.key === Qt.Key_Tab || e.key === Qt.Key_Backtab) {}
+                else return
+                e.accepted = true
+              }
+            }
+
             TextInput {
               id: searchInput
+              visible: !root.renaming
               anchors.left: searchIcon.right
               anchors.leftMargin: Style.space(14)
               anchors.right: countTag.left
@@ -672,7 +805,8 @@ Item {
                     Text {
                       width: parent.width
                       textFormat: Text.PlainText
-                      elide: Text.ElideMiddle
+                      // A path keeps both ends; a transcript snippet keeps its start, where the match is.
+                      elide: text.charAt(0) === "“" ? Text.ElideRight : Text.ElideMiddle
                       text: row.session ? root.rowSubtitle(row.session) : ""
                       color: Color.menu.text
                       opacity: 0.45
@@ -687,6 +821,16 @@ Item {
                     anchors.rightMargin: Style.space(14)
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: Style.space(10)
+
+                    Text {
+                      visible: row.session !== null && row.session.pinned
+                      anchors.verticalCenter: parent.verticalCenter
+                      textFormat: Text.PlainText
+                      text: "󰐃"
+                      color: root.claudeTone
+                      font.family: Style.font.family
+                      font.pixelSize: Style.font.bodySmall
+                    }
 
                     StatusPill {
                       visible: row.session !== null && row.session.running
@@ -761,7 +905,16 @@ Item {
             }
 
             Row {
-              visible: root.note.length === 0
+              visible: root.note.length === 0 && root.renaming
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: Style.space(16)
+
+              KeyHint { keys: "↵"; label: strings.t("key.save") }
+              KeyHint { keys: "Esc"; label: strings.t("key.cancel") }
+            }
+
+            Row {
+              visible: root.note.length === 0 && !root.renaming
               anchors.verticalCenter: parent.verticalCenter
               spacing: Style.space(16)
 
@@ -858,7 +1011,8 @@ Item {
             id: previewScroll
             anchors.top: previewRule.bottom
             anchors.topMargin: Style.space(2)
-            anchors.bottom: parent.bottom
+            anchors.bottom: previewHints.top
+            anchors.bottomMargin: Style.space(8)
             width: parent.width
             contentWidth: width
             contentHeight: previewColumn.implicitHeight
@@ -937,6 +1091,24 @@ Item {
             width: parent.width
             height: Style.space(20)
             visible: previewScroll.contentY + previewScroll.height < previewScroll.contentHeight - 1
+          }
+
+          // What else the selected chat can do.
+          Row {
+            id: previewHints
+            anchors.bottom: parent.bottom
+            height: root.hintH
+            spacing: Style.space(16)
+            opacity: root.selected ? 1 : 0
+
+            KeyHint { anchors.verticalCenter: parent.verticalCenter; keys: "Ctrl ↑↓"; label: strings.t("key.scroll") }
+            KeyHint { anchors.verticalCenter: parent.verticalCenter; keys: "Ctrl O"; label: strings.t("key.read") }
+            KeyHint { anchors.verticalCenter: parent.verticalCenter; keys: "Ctrl E"; label: strings.t("key.rename") }
+            KeyHint {
+              anchors.verticalCenter: parent.verticalCenter
+              keys: "Ctrl S"
+              label: strings.t(root.selected && root.selected.pinned ? "key.unpin" : "key.pin")
+            }
           }
 
           Text {

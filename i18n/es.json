@@ -31,5 +31,18 @@
     "one": "%1 archivado",
     "other": "%1 archivados"
   },
-  "archived.hide": "ocultar archivados"
+  "archived.hide": "ocultar archivados",
+  "rename.title": "renombrar",
+  "searching": "buscando…",
+  "note.renamed": "Renombrado",
+  "note.pinned": "Fijado arriba",
+  "note.unpinned": "Ya no está fijado",
+  "day.pinned": "Fijados",
+  "key.save": "guardar",
+  "key.cancel": "cancelar",
+  "key.scroll": "desplazar",
+  "key.read": "leer todo",
+  "key.rename": "renombrar",
+  "key.pin": "fijar",
+  "key.unpin": "soltar"
 }

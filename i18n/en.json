@@ -31,5 +31,18 @@
     "one": "%1 archived",
     "other": "%1 archived"
   },
-  "archived.hide": "hide archived"
+  "archived.hide": "hide archived",
+  "rename.title": "rename",
+  "searching": "searching…",
+  "note.renamed": "Renamed",
+  "note.pinned": "Pinned to the top",
+  "note.unpinned": "Unpinned",
+  "day.pinned": "Pinned",
+  "key.save": "save",
+  "key.cancel": "cancel",
+  "key.scroll": "scroll",
+  "key.read": "read all",
+  "key.rename": "rename",
+  "key.pin": "pin",
+  "key.unpin": "unpin"
 }

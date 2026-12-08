@@ -6,6 +6,11 @@
 #   claude-history copy <id> <dir>    copy the resume command to the clipboard
 #   claude-history preview <id>       JSON: the last messages of a session's transcript
 #   claude-history context            the active terminal's folder, if it is one
+#   claude-history rename <id> <title> give a session a title of your own
+#   claude-history pin <id>           pin or unpin a session (kept by this plugin)
+#   claude-history search <query>     JSON {id: snippet}: sessions whose messages contain every word
+#   claude-history transcript <id>    the whole conversation as plain text
+#   claude-history read <id>          open the transcript in a pager, in a terminal
 #
 # resume first looks for the session already running (~/.claude/sessions/<pid>.json,
 # which Claude Code keeps for every live session) and focuses its window, or its
@@ -17,6 +22,7 @@
 set -euo pipefail
 
 CLAUDE_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+PINS_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy-claude-history/pins"
 UUID_RE='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
 
 valid_id() { [[ $1 =~ $UUID_RE ]]; }
@@ -32,10 +38,15 @@ claude_bin() {
 }
 
 cmd_list() {
-  /usr/bin/python3 -I - "$CLAUDE_DIR" <<'PY'
+  /usr/bin/python3 -I - "$CLAUDE_DIR" "$PINS_FILE" <<'PY'
 import json, os, re, sys, glob
 
 claude_dir = sys.argv[1]
+try:
+    with open(sys.argv[2], encoding="utf-8") as f:
+        pins = {l.strip() for l in f if l.strip()}
+except OSError:
+    pins = set()
 uuid_re = re.compile(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')
 MAX_SESSIONS = 500
 MAX_TEXT = 240
@@ -133,6 +144,7 @@ for s in sorted(sessions.values(), key=lambda s: s["last"], reverse=True)[:MAX_S
         "prompts": s["prompts"],
         "resumable": s["id"] in resumable,
         "running": s["id"] in live,
+        "pinned": s["id"] in pins,
     })
 json.dump(out, sys.stdout, ensure_ascii=False)
 PY
@@ -231,13 +243,18 @@ cmd_preview() {
   local f
   f=$(compgen -G "$CLAUDE_DIR/projects/*/$id.jsonl" | head -n1) || true
   [[ -n $f ]] || { echo '[]'; exit 0; }
-  /usr/bin/python3 -I - "$f" <<'PY'
+  transcript_py "$f" preview
+}
+
+transcript_py() {
+  /usr/bin/python3 -I - "$1" "$2" <<'PY'
 # The last messages of a transcript, with their markdown turned into plain
 # blocks the panel draws itself: {"role", "blocks": [{"t": kind, "x": text}]}.
 # Kinds: p (paragraph), h (heading), li (list item), q (quote), code,
 # math (display formula, flattened to one line), table (one row per line).
 import json, re, sys
-MAX_MESSAGES, MAX_BLOCKS, MAX_CHARS = 6, 10, 900
+MODE = sys.argv[2]
+MAX_MESSAGES, MAX_BLOCKS, MAX_CHARS = (16, 10, 900) if MODE == "preview" else (10**9, 10**9, 10**9)
 
 GREEK = {n: c for n, c in zip(
     "alpha beta gamma delta epsilon varepsilon zeta eta theta vartheta iota kappa lambda mu nu xi pi rho sigma tau upsilon phi varphi chi psi omega Gamma Delta Theta Lambda Xi Pi Sigma Phi Psi Omega".split(),
@@ -310,7 +327,7 @@ def blocks_of(text):
             flush(); body = []; i += 1
             while i < len(lines) and not lines[i].strip().startswith("```"):
                 body.append(lines[i].rstrip()); i += 1
-            if len(body) > 8: body = body[:8] + ["…"]
+            if len(body) > 8 and MODE == "preview": body = body[:8] + ["…"]
             out.append({"t": "code", "x": "\n".join(body)})
         elif line.startswith("$$"):
             flush(); body = [line[2:]]
@@ -383,8 +400,161 @@ with open(sys.argv[1], encoding="utf-8", errors="replace") as f:
             msgs.append({"role": role, "text": text})
         if len(msgs) > 4 * MAX_MESSAGES:
             msgs = msgs[-MAX_MESSAGES:]
-json.dump([{"role": m["role"], "blocks": blocks_of(m["text"])} for m in msgs[-MAX_MESSAGES:]],
-          sys.stdout, ensure_ascii=False)
+if MODE == "preview":
+    json.dump([{"role": m["role"], "blocks": blocks_of(m["text"])} for m in msgs[-MAX_MESSAGES:]],
+              sys.stdout, ensure_ascii=False)
+else:
+    # Plain text for a pager; control characters out, so the terminal only shows text.
+    ctl = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+    out = sys.stdout
+    for m in msgs:
+        out.write("\n━━ " + ("You" if m["role"] == "user" else "Claude") + " " + "━" * 60 + "\n\n")
+        for b in blocks_of(m["text"]):
+            x = ctl.sub("", b["x"])
+            if b["t"] in ("code", "table"):
+                out.write("\n".join("    " + l for l in x.split("\n")) + "\n\n")
+            elif b["t"] == "math":
+                out.write("    ƒ  " + x + "\n\n")
+            elif b["t"] == "h":
+                out.write(x.upper() + "\n\n")
+            elif b["t"] == "q":
+                out.write("  │ " + x + "\n\n")
+            else:
+                out.write(x + "\n\n")
+PY
+}
+
+cmd_transcript() {
+  local id=${1:-} f
+  valid_id "$id" || { echo "invalid session id" >&2; exit 2; }
+  f=$(compgen -G "$CLAUDE_DIR/projects/*/$id.jsonl" | head -n1) || true
+  [[ -n $f ]] || { echo "no transcript" >&2; exit 5; }
+  transcript_py "$f" text
+}
+
+# The whole conversation in a pager, in a new terminal.
+cmd_read() {
+  local id=${1:-}
+  valid_id "$id" || { echo "invalid session id" >&2; exit 2; }
+  compgen -G "$CLAUDE_DIR/projects/*/$id.jsonl" >/dev/null || { echo "no transcript" >&2; exit 5; }
+  local self
+  self=$(readlink -f -- "${BASH_SOURCE[0]}")
+  exec setsid -f omarchy-launch-tui --app-id=org.omarchy.claude-transcript --title="Claude transcript" \
+    bash -c '"$0" transcript "$1" | LESSUTFCHARDEF=E000-F8FF:p,F0000-FFFFD:p,100000-10FFFD:p less -R +G' "$self" "$id"
+}
+
+# A title of your own, stored the way Claude Code's /rename stores it: a
+# custom-title entry appended to the transcript, which wins over the AI title.
+cmd_rename() {
+  local id=${1:-} title=${2:-} f
+  valid_id "$id" || { echo "invalid session id" >&2; exit 2; }
+  f=$(compgen -G "$CLAUDE_DIR/projects/*/$id.jsonl" | head -n1) || true
+  [[ -n $f ]] || { echo "no transcript" >&2; exit 5; }
+  /usr/bin/python3 -I - "$f" "$id" "$title" <<'PY'
+import json, re, sys
+path, sid, title = sys.argv[1], sys.argv[2], sys.argv[3]
+title = " ".join(re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", title).split())[:200]
+if not title:
+    sys.exit(2)
+line = json.dumps({"type": "custom-title", "customTitle": title, "sessionId": sid}, ensure_ascii=False, separators=(",", ":"))
+with open(path, "rb+") as f:
+    f.seek(0, 2)
+    lead = b""
+    if f.tell() > 0:
+        f.seek(-1, 2)
+        lead = b"" if f.read(1) == b"\n" else b"\n"
+    f.write(lead + line.encode("utf-8") + b"\n")
+PY
+}
+
+cmd_pin() {
+  local id=${1:-}
+  valid_id "$id" || { echo "invalid session id" >&2; exit 2; }
+  mkdir -p -- "$(dirname -- "$PINS_FILE")"
+  touch -- "$PINS_FILE"
+  local tmp
+  tmp=$(mktemp "$PINS_FILE.XXXXXX")
+  if grep -qxF -- "$id" "$PINS_FILE"; then
+    grep -vxF -- "$id" "$PINS_FILE" >"$tmp" || true
+  else
+    { cat -- "$PINS_FILE"; printf '%s\n' "$id"; } >"$tmp"
+  fi
+  mv -- "$tmp" "$PINS_FILE"
+}
+
+# Sessions whose conversation (your messages and Claude's replies, not tool
+# output) contains every word of <query>, with a snippet around the first hit.
+# ripgrep narrows the transcripts to the lines with the longest word; Python
+# then checks the rest on the message text only.
+cmd_search() {
+  local query=${1:-}
+  /usr/bin/python3 -I - "$CLAUDE_DIR" "$query" <<'PY'
+import json, os, re, subprocess, sys, unicodedata
+claude_dir, query = sys.argv[1], sys.argv[2][:200]
+uuid_re = re.compile(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')
+MAX_HITS, SNIP = 200, 90
+
+def fold(t):
+    return "".join(c for c in unicodedata.normalize("NFD", t.lower()) if not unicodedata.combining(c))
+
+words = [w for w in fold(query).split() if not w.startswith("@")]
+if not words or sum(map(len, words)) < 3:
+    print("{}"); sys.exit(0)
+
+# The longest word as an accent-tolerant regex for ripgrep.
+ACC = {"a": "aáàâäã", "e": "eéèêë", "i": "iíìîï", "o": "oóòôöõ", "u": "uúùûü", "n": "nñ", "c": "cç"}
+key = max(words, key=len)
+pattern = "".join("[" + ACC[c] + "]" if c in ACC else re.escape(c) for c in key)
+
+root = os.path.join(claude_dir, "projects")
+try:
+    proc = subprocess.run(["rg", "--no-config", "-i", "-uu", "--max-depth", "2", "-g", "*.jsonl",
+                           "-m", "40", "--no-line-number", "--with-filename", "-e", pattern, "--", root],
+                          capture_output=True, timeout=15)
+    lines = proc.stdout.decode("utf-8", "replace").splitlines()
+except (OSError, subprocess.TimeoutExpired):
+    lines = []
+
+def texts(e):
+    if e.get("isSidechain") or e.get("isMeta") or e.get("type") not in ("user", "assistant"):
+        return []
+    content = (e.get("message") or {}).get("content")
+    if isinstance(content, str):
+        return [content]
+    if isinstance(content, list):
+        return [b["text"] for b in content if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)]
+    return []
+
+hits = {}
+for line in lines:
+    path, sep, data = line.partition(".jsonl:")
+    if not sep:
+        continue
+    sid = os.path.basename(path)
+    if not uuid_re.match(sid) or sid in hits:
+        continue
+    try:
+        e = json.loads(data)
+    except Exception:
+        continue
+    for t in texts(e):
+        if t.lstrip().startswith("<"):
+            continue
+        flat = " ".join(t.split())
+        ft = fold(flat)
+        if all(w in ft for w in words):
+            # fold() keeps one char per source char for Latin text, so the index maps back.
+            at = ft.find(key)
+            if len(ft) != len(flat):
+                at = max(0, min(at, len(flat) - 1))
+            start = max(0, at - 18)
+            snip = flat[start:start + SNIP]
+            snip = re.sub(r"[`*_#$]", "", snip)
+            hits[sid] = ("…" if start > 0 else "") + snip + ("…" if start + SNIP < len(flat) else "")
+            break
+    if len(hits) >= MAX_HITS:
+        break
+json.dump(hits, sys.stdout, ensure_ascii=False)
 PY
 }
 
@@ -403,5 +573,10 @@ case ${1:-} in
   copy) shift; cmd_copy "$@" ;;
   preview) shift; cmd_preview "$@" ;;
   context) cmd_context ;;
-  *) echo "usage: claude-history list | resume <id> <dir> | copy <id> <dir> | preview <id> | context" >&2; exit 2 ;;
+  rename) shift; cmd_rename "$@" ;;
+  pin) shift; cmd_pin "$@" ;;
+  search) shift; cmd_search "$@" ;;
+  transcript) shift; cmd_transcript "$@" ;;
+  read) shift; cmd_read "$@" ;;
+  *) echo "usage: claude-history list | resume <id> <dir> | copy <id> <dir> | preview <id> | context | rename <id> <title> | pin <id> | search <query> | transcript <id> | read <id>" >&2; exit 2 ;;
 esac

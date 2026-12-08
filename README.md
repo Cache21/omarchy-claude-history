@@ -22,18 +22,27 @@ your **Claude Code chat history** and lets you **resume** any chat from the keyb
 - Chats that are **running right now** are marked `● open`; resuming one **focuses
   its window** (or its tmux pane) instead of starting a second `claude` on the same
   transcript.
-- Searching marks the matching letters with a highlighter, ignoring accents and case.
+- Searching marks the matching letters with a highlighter, ignoring accents and case,
+  and also looks **inside the transcripts**: a chat whose messages hold the words is
+  listed too, with the matching passage under its title.
+- **Rename** a chat (`Ctrl+E`), with the same `custom-title` entry Claude Code's
+  `/rename` writes, and **pin** chats to the top (`Ctrl+S`).
+- Scroll the preview (`Ctrl+↑/↓`) or read the **whole conversation** in a pager (`Ctrl+O`).
 - Follows your Omarchy theme and language, like the rest of the shell.
 
 ## Keys inside the menu
 
 | Key | Action |
 |---|---|
-| type | Filter by title, last prompt and folder (`@word` matches the folder only) |
+| type | Filter by title, last prompt and folder (`@word` matches the folder only); 3+ letters also search inside the transcripts |
 | `Tab` / `Shift+Tab` | Next / previous project tab |
 | `↑` / `↓`, `Ctrl+J` / `Ctrl+K`, `PgUp` / `PgDn` | Move the selection |
 | `Enter` / click | Resume the chat in a terminal in its folder, or focus it if open |
 | `Shift+Enter` / right click | Copy `cd <folder> && claude --resume <id>` |
+| `Ctrl+E` | Rename the chat (`Enter` saves, `Esc` cancels) |
+| `Ctrl+S` | Pin or unpin the chat |
+| `Ctrl+↑` / `Ctrl+↓` | Scroll the preview |
+| `Ctrl+O` | Read the whole conversation in a pager, in a new terminal |
 | `Ctrl+H` | Show or hide archived chats (transcript gone, can't be resumed) |
 | `Ctrl+R` | Reload |
 | `Esc` | Clear the search, or close |
@@ -62,12 +71,19 @@ The payload can carry a search to open with: `'{"query":"omarchy"}'`.
   `~/.claude/projects/`. A session without a transcript is *archived*. Running
   sessions come from `~/.claude/sessions/<pid>.json`, checked against the process
   start time so a recycled pid doesn't count.
-- **preview** — the last six user/assistant messages of a transcript, without tool
+- **preview** — the last sixteen user/assistant messages of a transcript, without tool
   calls, slash-command echoes, reminders or compaction summaries, as plain blocks.
 - **resume** — focuses the running session's window (walking up to the terminal, or
   through tmux to the client attached to its pane), or opens
   `omarchy-launch-tui claude --resume <id>` in the chat's folder.
 - **context** — the focused terminal's folder, which picks the opening tab.
+- **search** — `rg` narrows the transcripts to lines holding the query's longest word
+  (accent-tolerant), then only the text of your messages and Claude's replies is
+  checked for every word; tool output never matches.
+- **rename** — appends a `custom-title` entry to the transcript, as `/rename` does.
+- **pin** — pinned ids live in `~/.local/state/omarchy-claude-history/pins`; the
+  transcripts are never touched for this.
+- **transcript** / **read** — the whole conversation as plain text, in `less`.
 
 Honors `CLAUDE_CONFIG_DIR`. Session ids are validated as UUIDs and passed as
 arguments, never through a shell. Everything from transcripts is shown as plain
@@ -78,6 +94,7 @@ text, and the search highlight is drawn behind the text rather than as markup.
 ```bash
 node tests/model.test.js     # filtering, tabs, day groups, highlight ranges, parsing
 bash tests/preview.test.sh   # markdown and LaTeX cleanup of the preview
+bash tests/helper.test.sh    # rename, pin, transcript search, plain-text transcript
 ```
 
 ## License

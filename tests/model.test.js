@@ -1,7 +1,7 @@
 // node tests/model.test.js
 const fs = require("fs"), path = require("path"), assert = require("assert")
 const src = fs.readFileSync(path.join(__dirname, "..", "Model.js"), "utf8").replace(".pragma library", "")
-const M = new Function(src + "; return { parseSessions, filterSessions, moveSelection, fold, dayGroup, buildRows, rowIndexOf, isUntitled, matchRanges, payloadQuery, projectTabs, projectLabel, stepTab, projectForFolder, parsePreview }")()
+const M = new Function(src + "; return { parseSessions, filterSessions, moveSelection, fold, dayGroup, buildRows, rowIndexOf, isUntitled, matchRanges, payloadQuery, projectTabs, projectLabel, stepTab, projectForFolder, parsePreview, textQuery, parseHits, matchedInTranscript, cleanTitle, withSession }")()
 
 const id = "ce6e7f12-d1cc-4286-a396-56b3ba86c57f"
 const rows = M.parseSessions(JSON.stringify([
@@ -70,3 +70,33 @@ assert.deepStrictEqual(pv[1].blocks.map(b => b.t), ["code"], "unknown kinds and 
 assert.strictEqual(pv[1].blocks[0].x.length, 1000)
 assert.deepStrictEqual(M.parsePreview("nope"), [])
 console.log("ok")
+
+// ---- pins, transcript hits, renaming
+{
+  const a = "aaaaaaaa-0000-0000-0000-000000000001", b = "aaaaaaaa-0000-0000-0000-000000000002"
+  const ss = M.parseSessions(JSON.stringify([
+    { id: a, title: "Newest", project: "/p", projectShort: "/p", last: 20, prompts: 1, resumable: true },
+    { id: b, title: "Older", project: "/p", projectShort: "/p", last: 10, prompts: 1, resumable: true, pinned: true },
+  ]))
+  const v = M.filterSessions(ss, "", false, "")
+  assert.deepStrictEqual(v.map(s => s.id), [b, a], "pinned first")
+  const r = M.buildRows(v, 30)
+  assert.strictEqual(r[0].group.kind, "pinned", "pinned header")
+  assert.strictEqual(r[2].header, true, "day header after the pinned group")
+  assert.strictEqual(M.filterSessions(ss, "websocket", false, "").length, 0)
+  assert.deepStrictEqual(M.filterSessions(ss, "websocket", false, "", { [a]: "…the websocket…" }).map(s => s.id), [a], "transcript hit lets a chat in")
+  assert.strictEqual(M.filterSessions(ss, "websocket @zzz", false, "", { [a]: "x" }).length, 0, "@folder still applies")
+  assert.strictEqual(M.matchedInTranscript(ss[0], "newest"), false)
+  assert.strictEqual(M.matchedInTranscript(ss[0], "websocket"), true)
+  assert.strictEqual(M.textQuery("ab @proj"), "", "too short")
+  assert.strictEqual(M.textQuery("Café  @proj  rápido"), "cafe rapido")
+  assert.deepStrictEqual(M.parseHits('{"bad":"x","' + a + '":"a\\u0007b"}'), { [a]: "a b" })
+  assert.deepStrictEqual(M.parseHits("[1]"), {})
+  assert.strictEqual(M.cleanTitle("  a\u0001  b  "), "a b")
+  const ren = M.withSession(ss, a, { title: "Renamed" })
+  assert.strictEqual(ren[0].title, "Renamed")
+  assert.ok(ren[0].haystack.indexOf("renamed") >= 0, "search text follows the title")
+  assert.strictEqual(ss[0].title, "Newest", "original untouched")
+}
+console.log("extra tests ok")
+
