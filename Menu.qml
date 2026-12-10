@@ -44,6 +44,9 @@ Item {
   property bool opened: false
   property var sessions: []
   property bool loaded: false
+  // For the components: an id isn't visible across files.
+  readonly property var translations: strings
+  property bool contextApplied: false
   property bool showArchived: false
   property string query: ""
   property int tabIndex: 0
@@ -73,13 +76,13 @@ Item {
 
   function openPicker() {
     root.pickerQuery = ""
-    pickerInput.text = ""
+    projectPicker.input.text = ""
     root.pickerIndex = 0
     // Start on the tab already shown, so Enter alone changes nothing.
     var items = Model.pickProjects(root.tabs, "")
     for (var i = 0; i < items.length; i++) if (items[i].index === root.tabIndex) root.pickerIndex = i
     root.pickerOpen = true
-    Qt.callLater(function() { pickerInput.forceActiveFocus() })
+    Qt.callLater(function() { projectPicker.input.forceActiveFocus() })
   }
 
   function closePicker() {
@@ -114,19 +117,6 @@ Item {
     var a = Model.ago(ts, root.now)
     return a.unit === "now" ? strings.t("ago.now") : strings.t("ago." + a.unit).arg(Commons.I18n.formatNumber(a.n))
   }
-
-  // F1's screen: sections of [keys, what they do], as translation keys.
-  readonly property var helpSections: [
-    { title: "help.move", column: 0, items: [
-      ["↑ ↓", "help.move.arrows"], ["PgUp PgDn", "help.move.page"], ["Tab", "help.move.tab"], ["Alt 1-9", "help.move.alt"], ["Ctrl P", "help.move.picker"], ["Click", "help.move.click"] ] },
-    { title: "help.search", column: 0, items: [
-      ["abc", "help.search.type"], ["@word", "help.search.folder"], ["Ctrl F", "help.search.deep"], ["Esc", "help.search.esc"] ] },
-    { title: "help.chat", column: 1, items: [
-      ["↵", "help.chat.resume"], ["⇧↵", "help.chat.copy"], ["Ctrl E", "help.chat.rename"], ["Ctrl S", "help.chat.pin"],
-      ["Ctrl H", "help.chat.archived"], ["Ctrl R", "help.chat.reload"] ] },
-    { title: "help.read", column: 1, items: [
-      ["Ctrl ↑↓", "help.read.preview"], ["Ctrl O", "help.read.open"], ["PgUp PgDn", "help.read.page"], ["Home End", "help.read.ends"] ] }
-  ]
 
   // The reader (Ctrl+O): the whole selected chat across the card.
   property bool readerOpen: false
@@ -242,6 +232,7 @@ Item {
     root.pointerOrigin = Qt.point(-1, -1)
     root.now = Date.now()
     root.terminalFolder = ""
+    root.contextApplied = false
     root.listPending = true
     root.contextPending = true
     // Read before the overlay takes the keyboard, while the terminal is still the active window.
@@ -254,10 +245,22 @@ Item {
   function close() { root.altHeld = false; root.renaming = false; root.readerOpen = false; root.helpOpen = false; root.pickerOpen = false; root.opened = false }
   function ping() { return "ok" }
 
+  // Read the list once at startup, so even the first opening has it.
+  Component.onCompleted: if (!listProc.running) listProc.running = true
+
+  // The terminal's project tab, once per opening. The list kept from last
+  // time is enough, so it doesn't wait for the fresh one; only a project
+  // that list doesn't know yet waits for it.
   function applyContext() {
-    if (root.listPending || root.contextPending) return
+    if (root.contextApplied || root.contextPending || !root.loaded) return
     var project = Model.projectForFolder(root.tabs.slice(1), root.terminalFolder, root.home)
-    if (project === "" || root.query !== "") return
+    if (project === "") {
+      var folder = root.terminalFolder
+      if (folder === "" || !root.listPending) root.contextApplied = true
+      return
+    }
+    root.contextApplied = true
+    if (root.query !== "") return
     for (var i = 1; i < root.tabs.length; i++) if (root.tabs[i].project === project) { root.tabIndex = i; return }
   }
 
@@ -299,11 +302,11 @@ Item {
 
   // Bring the message the deep search landed on into view.
   function revealHit() {
-    var kids = previewColumn.children
+    var kids = previewPane.column.children
     for (var i = 0; i < kids.length; i++) {
       if (kids[i].isHit) {
-        var max = Math.max(0, previewScroll.contentHeight - previewScroll.height)
-        previewScroll.contentY = Math.max(0, Math.min(max, kids[i].y - Style.space(12)))
+        var max = Math.max(0, previewPane.scroll.contentHeight - previewPane.scroll.height)
+        previewPane.scroll.contentY = Math.max(0, Math.min(max, kids[i].y - Style.space(12)))
         return
       }
     }
@@ -351,14 +354,14 @@ Item {
 
   // A glide rather than a jump; presses during the glide add to where it is going.
   function scrollPreview(direction) {
-    var max = Math.max(0, previewScroll.contentHeight - previewScroll.height)
-    var from = previewGlide.running ? previewGlide.to : previewScroll.contentY
-    var to = Math.max(0, Math.min(max, from + direction * previewScroll.height * 0.6))
-    previewGlide.stop()
-    if (Math.abs(to - previewScroll.contentY) < 1) return
-    previewGlide.from = previewScroll.contentY
-    previewGlide.to = to
-    previewGlide.start()
+    var max = Math.max(0, previewPane.scroll.contentHeight - previewPane.scroll.height)
+    var from = previewPane.glide.running ? previewPane.glide.to : previewPane.scroll.contentY
+    var to = Math.max(0, Math.min(max, from + direction * previewPane.scroll.height * 0.6))
+    previewPane.glide.stop()
+    if (Math.abs(to - previewPane.scroll.contentY) < 1) return
+    previewPane.glide.from = previewPane.scroll.contentY
+    previewPane.glide.to = to
+    previewPane.glide.start()
   }
 
   function readTranscript() {
@@ -376,15 +379,15 @@ Item {
 
   // Opens on the message a search landed on, else on the newest.
   function landReader() {
-    readerGlide.stop()
+    readerView.glide.stop()
     var data = root.readerData || []
     for (var i = 0; i < data.length; i++)
       if (data[i].hit) {
-        readerList.positionViewAtIndex(i, ListView.Beginning)
-        readerList.contentY = Math.max(readerList.originY, readerList.contentY - Style.space(24))
+        readerView.list.positionViewAtIndex(i, ListView.Beginning)
+        readerView.list.contentY = Math.max(readerView.list.originY, readerView.list.contentY - Style.space(24))
         return
       }
-    readerList.positionViewAtEnd()
+    readerView.list.positionViewAtEnd()
   }
 
   // A message's time in the reader; with its day when that changed.
@@ -396,28 +399,28 @@ Item {
   }
 
   function scrollReader(delta) {
-    var top = readerList.originY
-    var max = top + Math.max(0, readerList.contentHeight - readerList.height)
-    var from = readerGlide.running ? readerGlide.to : readerList.contentY
+    var top = readerView.list.originY
+    var max = top + Math.max(0, readerView.list.contentHeight - readerView.list.height)
+    var from = readerView.glide.running ? readerView.glide.to : readerView.list.contentY
     var to = Math.max(top, Math.min(max, from + delta))
-    readerGlide.stop()
-    if (Math.abs(to - readerList.contentY) < 1) return
-    readerGlide.from = readerList.contentY
-    readerGlide.to = to
-    readerGlide.start()
+    readerView.glide.stop()
+    if (Math.abs(to - readerView.list.contentY) < 1) return
+    readerView.glide.from = readerView.list.contentY
+    readerView.glide.to = to
+    readerView.glide.start()
   }
 
   function readerKey(e) {
     var ctrl = !!(e.modifiers & Qt.ControlModifier)
     var key = e.key
-    var line = Style.space(60), page = readerList.height * 0.85
+    var line = Style.space(60), page = readerView.list.height * 0.85
     if (key === Qt.Key_Escape || (ctrl && key === Qt.Key_O)) root.readerOpen = false
     else if (key === Qt.Key_Down || (ctrl && (key === Qt.Key_J || key === Qt.Key_N))) root.scrollReader(line)
     else if (key === Qt.Key_Up || (ctrl && (key === Qt.Key_K || key === Qt.Key_P))) root.scrollReader(-line)
     else if (key === Qt.Key_PageDown || key === Qt.Key_Space) root.scrollReader(page)
     else if (key === Qt.Key_PageUp) root.scrollReader(-page)
-    else if (key === Qt.Key_Home) { readerGlide.stop(); readerList.positionViewAtBeginning() }
-    else if (key === Qt.Key_End) { readerGlide.stop(); readerList.positionViewAtEnd() }
+    else if (key === Qt.Key_Home) { readerView.glide.stop(); readerView.list.positionViewAtBeginning() }
+    else if (key === Qt.Key_End) { readerView.glide.stop(); readerView.list.positionViewAtEnd() }
     else if (key === Qt.Key_Return || key === Qt.Key_Enter) { root.readerOpen = false; root.resume(root.readerSession) }
     // Anything else is swallowed so it doesn't type into the hidden search.
     e.accepted = true
@@ -444,9 +447,9 @@ Item {
 
   // Where a preview opens: on the deep search's message, else on the newest.
   function landPreview() {
-    previewGlide.stop()
+    previewPane.glide.stop()
     if (root.previewQuery) root.revealHit()
-    else previewScroll.contentY = Math.max(0, previewScroll.contentHeight - previewScroll.height)
+    else previewPane.scroll.contentY = Math.max(0, previewPane.scroll.contentHeight - previewPane.scroll.height)
   }
 
   function capitalized(text) {
@@ -623,20 +626,6 @@ Item {
   Timer { id: searchTimer; interval: 220; onTriggered: root.runSearch() }
   Timer { id: noteTimer; interval: 2600; onTriggered: root.note = "" }
 
-  // A vertical or horizontal fade into the card's background, for the edges
-  // where scrolled content would otherwise be cut off mid-line.
-  component EdgeFade: Rectangle {
-    property bool horizontal: false
-    property bool reversed: false
-    readonly property color solid: Color.menu.background
-    readonly property color clear: Qt.rgba(solid.r, solid.g, solid.b, 0)
-    gradient: Gradient {
-      orientation: horizontal ? Gradient.Horizontal : Gradient.Vertical
-      GradientStop { position: 0; color: reversed ? clear : solid }
-      GradientStop { position: 1; color: reversed ? solid : clear }
-    }
-  }
-
   // ---- overlay UI ----
   PanelWindow {
     id: win
@@ -670,521 +659,13 @@ Item {
       MouseArea { anchors.fill: parent; onClicked: {} }
 
       // ---- Ctrl+P: the project picker, over the list ----
-      MouseArea {
-        anchors.fill: parent
-        z: 19
-        visible: root.pickerOpen
-        onClicked: root.closePicker()
-      }
-
-      Rectangle {
-        anchors.fill: parent
-        z: 19
-        visible: root.pickerOpen
-        radius: Style.cornerRadius
-        color: Qt.rgba(Color.menu.background.r, Color.menu.background.g, Color.menu.background.b, 0.6)
-      }
-
-      Rectangle {
-        id: picker
-        z: 20
-        visible: root.pickerOpen
-        width: Math.min(parent.width - root.pad * 2, Style.space(520))
-        height: pickerColumn.implicitHeight + Style.space(12) * 2
-        anchors.horizontalCenter: parent.horizontalCenter
-        y: root.pad + Style.space(30)
-        radius: Style.cornerRadius
-        color: Color.menu.background
-        border.width: Math.max(1, Style.spacing.hairline)
-        border.color: Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.55)
-
-        MouseArea { anchors.fill: parent; onClicked: {} }
-
-        Column {
-          id: pickerColumn
-          x: Style.space(12)
-          y: Style.space(12)
-          width: parent.width - Style.space(24)
-          spacing: Style.space(6)
-
-          Item {
-            width: parent.width
-            height: root.headerH - Style.space(16)
-
-            Text {
-              id: pickerIcon
-              anchors.left: parent.left
-              anchors.leftMargin: Style.space(4)
-              anchors.verticalCenter: parent.verticalCenter
-              textFormat: Text.PlainText
-              text: "󰉋"
-              color: root.accent
-              font.family: Style.font.family
-              font.pixelSize: Style.font.body
-            }
-
-            TextInput {
-              id: pickerInput
-              anchors.left: pickerIcon.right
-              anchors.leftMargin: Style.space(10)
-              anchors.right: parent.right
-              anchors.verticalCenter: parent.verticalCenter
-              color: Color.menu.text
-              selectionColor: root.accent
-              font.family: Style.font.family
-              font.pixelSize: Style.font.body
-              clip: true
-              Keys.priority: Keys.BeforeItem
-              Keys.onPressed: function(e) { root.pickerKey(e) }
-              onTextChanged: { root.pickerQuery = text; root.pickerIndex = 0 }
-
-              Text {
-                visible: pickerInput.text.length === 0
-                anchors.verticalCenter: parent.verticalCenter
-                textFormat: Text.PlainText
-                text: strings.t("picker.placeholder")
-                color: Color.menu.text
-                opacity: 0.35
-                font: pickerInput.font
-              }
-            }
-
-            Rectangle {
-              anchors.bottom: parent.bottom
-              width: parent.width
-              height: Math.max(2, Style.spacing.hairline * 2)
-              radius: height / 2
-              color: root.accent
-              opacity: pickerInput.text.length > 0 ? 0.85 : 0.3
-            }
-          }
-
-          ListView {
-            id: pickerList
-            width: parent.width
-            height: Math.min(contentHeight, Style.space(40) * 9)
-            clip: true
-            boundsBehavior: Flickable.StopAtBounds
-            model: root.pickerItems
-            currentIndex: root.pickerIndex
-            onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
-
-            delegate: Rectangle {
-              id: pickRow
-              required property var modelData
-              required property int index
-              readonly property bool current: index === root.pickerIndex
-              readonly property bool shownNow: modelData.index === root.tabIndex
-              width: pickerList.width
-              height: Style.space(40)
-              radius: Style.cornerRadius
-              color: current ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.16) : "transparent"
-
-              Rectangle {
-                visible: pickRow.current
-                width: Style.space(3)
-                height: parent.height - Style.space(12)
-                anchors.verticalCenter: parent.verticalCenter
-                radius: width / 2
-                color: root.accent
-              }
-
-              Column {
-                anchors.left: parent.left
-                anchors.leftMargin: Style.space(14)
-                anchors.right: pickMeta.left
-                anchors.rightMargin: Style.space(12)
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: Style.space(1)
-
-                Text {
-                  width: parent.width
-                  textFormat: Text.PlainText
-                  elide: Text.ElideRight
-                  text: pickRow.modelData.index === 0 ? strings.t("tab.all") : pickRow.modelData.tab.label
-                  color: pickRow.current ? root.accent : Color.menu.text
-                  font.family: Style.font.family
-                  font.pixelSize: Style.font.bodySmall
-                  font.bold: pickRow.shownNow
-                }
-
-                Text {
-                  visible: pickRow.modelData.index !== 0
-                  width: parent.width
-                  textFormat: Text.PlainText
-                  elide: Text.ElideMiddle
-                  text: pickRow.modelData.tab.short || ""
-                  color: Color.menu.text
-                  opacity: 0.4
-                  font.family: Style.font.family
-                  font.pixelSize: Style.font.caption
-                }
-              }
-
-              Row {
-                id: pickMeta
-                anchors.right: parent.right
-                anchors.rightMargin: Style.space(10)
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: Style.space(12)
-
-                Text {
-                  anchors.verticalCenter: parent.verticalCenter
-                  textFormat: Text.PlainText
-                  text: root.agoText(pickRow.modelData.tab.last)
-                  color: Color.menu.text
-                  opacity: 0.4
-                  font.family: Style.font.family
-                  font.pixelSize: Style.font.caption
-                }
-
-                Text {
-                  anchors.verticalCenter: parent.verticalCenter
-                  textFormat: Text.PlainText
-                  text: strings.tn("count", pickRow.modelData.tab.count).arg(Commons.I18n.formatNumber(pickRow.modelData.tab.count))
-                  color: Color.menu.text
-                  opacity: 0.6
-                  font.family: Style.font.family
-                  font.pixelSize: Style.font.caption
-                }
-              }
-
-              MouseArea {
-                anchors.fill: parent
-                hoverEnabled: true
-                onEntered: root.pickerIndex = pickRow.index
-                onClicked: root.choosePicked(pickRow.index)
-              }
-            }
-          }
-
-          Text {
-            visible: root.pickerItems.length === 0
-            width: parent.width
-            height: Style.space(40)
-            verticalAlignment: Text.AlignVCenter
-            horizontalAlignment: Text.AlignHCenter
-            textFormat: Text.PlainText
-            text: strings.t("noMatches")
-            color: Color.menu.text
-            opacity: 0.4
-            font.family: Style.font.family
-            font.pixelSize: Style.font.bodySmall
-          }
-        }
-      }
+      ProjectPicker { id: projectPicker; anchors.fill: parent; z: 19; menu: root; strings: root.translations }
 
       // ---- F1: every shortcut, in two columns of short sections ----
-      Item {
-        id: help
-        visible: root.helpOpen
-        anchors.fill: parent
-        anchors.margins: root.pad * 1.5
-        readonly property real colW: (width - Style.space(48)) / 2
-        readonly property real keyW: Style.space(118)
-
-        Text {
-          id: helpTitle
-          textFormat: Text.PlainText
-          text: strings.t("help.title")
-          color: Color.menu.text
-          font.family: Style.font.family
-          font.pixelSize: Style.font.subtitle
-          font.bold: true
-        }
-
-        Text {
-          anchors.right: parent.right
-          anchors.verticalCenter: helpTitle.verticalCenter
-          textFormat: Text.PlainText
-          text: strings.t("help.close")
-          color: Color.menu.text
-          opacity: 0.45
-          font.family: Style.font.family
-          font.pixelSize: Style.font.caption
-        }
-
-        Rectangle {
-          id: helpRule
-          anchors.top: helpTitle.bottom
-          anchors.topMargin: Style.space(14)
-          width: parent.width
-          height: Style.spacing.hairline
-          color: Color.menu.text
-          opacity: 0.12
-        }
-
-        Text {
-          id: helpFooter
-          anchors.bottom: parent.bottom
-          anchors.horizontalCenter: parent.horizontalCenter
-          textFormat: Text.PlainText
-          text: "Claude history" + (root.manifest && root.manifest.version ? " " + root.manifest.version : "")
-            + "  ·  github.com/Cache21/omarchy-claude-history"
-          color: Color.menu.text
-          opacity: 0.35
-          font.family: Style.font.family
-          font.pixelSize: Style.font.caption
-        }
-
-        // The sections, centered in the space between the rule and the footer.
-        Item {
-          id: helpBody
-          anchors.top: helpRule.bottom
-          anchors.bottom: helpFooter.top
-          width: parent.width
-        }
-
-        Row {
-          anchors.centerIn: helpBody
-          spacing: Style.space(48)
-
-          Repeater {
-            model: 2
-
-            Column {
-              id: helpColumn
-              required property int index
-              width: help.colW
-              spacing: Style.space(22)
-
-              Repeater {
-                model: root.helpSections.filter(function(sec) { return sec.column === helpColumn.index })
-
-                Column {
-                  id: helpSection
-                  required property var modelData
-                  width: help.colW
-                  spacing: Style.space(9)
-
-                  // Section name, like the list's day headers.
-                  Item {
-                    width: parent.width
-                    height: sectionText.implicitHeight
-
-                    Text {
-                      id: sectionText
-                      textFormat: Text.PlainText
-                      text: strings.t(helpSection.modelData.title).toUpperCase()
-                      color: root.claudeTone
-                      font.family: Style.font.family
-                      font.pixelSize: Style.font.caption
-                      font.letterSpacing: 1.2
-                      font.bold: true
-                    }
-
-                    Rectangle {
-                      anchors.left: sectionText.right
-                      anchors.leftMargin: Style.space(10)
-                      anchors.right: parent.right
-                      anchors.verticalCenter: sectionText.verticalCenter
-                      height: Style.spacing.hairline
-                      color: Qt.rgba(root.claudeTone.r, root.claudeTone.g, root.claudeTone.b, 0.3)
-                    }
-                  }
-
-                  Repeater {
-                    model: helpSection.modelData.items
-
-                    Row {
-                      required property var modelData
-                      width: help.colW
-                      spacing: Style.space(14)
-
-                      // The keycaps right-aligned in a fixed column, so descriptions line up.
-                      Item {
-                        width: help.keyW
-                        height: Math.max(cap.implicitHeight, desc.implicitHeight)
-
-                        KeyHint {
-                          id: cap
-                          anchors.right: parent.right
-                          anchors.verticalCenter: parent.verticalCenter
-                          keys: modelData[0]
-                          label: ""
-                          spacing: 0
-                        }
-                      }
-
-                      Text {
-                        id: desc
-                        width: help.colW - help.keyW - Style.space(14)
-                        textFormat: Text.PlainText
-                        wrapMode: Text.Wrap
-                        text: strings.t(modelData[1])
-                        color: Color.menu.text
-                        opacity: 0.85
-                        font.family: Style.font.family
-                        font.pixelSize: Style.font.bodySmall
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
+      HelpScreen { anchors.fill: parent; menu: root; strings: root.translations }
 
       // ---- reader: the whole chat, in the preview's bubbles ----
-      Item {
-        id: reader
-        visible: root.readerOpen && !root.helpOpen
-        anchors.fill: parent
-        anchors.margins: root.pad
-        readonly property real column: Math.min(width, Style.space(820))
-
-        Column {
-          id: readerHeader
-          anchors.horizontalCenter: parent.horizontalCenter
-          width: reader.column
-          spacing: Style.space(4)
-
-          Item {
-            width: parent.width
-            height: root.headerH - Style.space(14)
-
-            Text {
-              anchors.left: parent.left
-              anchors.right: readerPill.left
-              anchors.rightMargin: Style.space(10)
-              anchors.bottom: parent.bottom
-              textFormat: Text.PlainText
-              elide: Text.ElideRight
-              text: !root.readerSession ? ""
-                : Model.isUntitled(root.readerSession) ? strings.t("untitled") : root.readerSession.title
-              color: Color.menu.text
-              font.family: Style.font.family
-              font.pixelSize: Style.font.subtitle
-              font.bold: true
-            }
-
-            StatusPill {
-              id: readerPill
-              visible: root.readerSession !== null && root.readerSession.running
-              width: visible ? implicitWidth : 0
-              anchors.right: parent.right
-              anchors.bottom: parent.bottom
-              text: strings.t("running")
-              tone: root.accent
-            }
-          }
-
-          Text {
-            width: parent.width
-            textFormat: Text.PlainText
-            elide: Text.ElideMiddle
-            text: !root.readerSession ? ""
-              : [root.readerSession.projectShort,
-                 root.capitalized(new Date(root.readerSession.last).toLocaleString(root.labelLocale, "dddd d MMM, HH:mm")),
-                 strings.tn("messages", (root.readerData || []).length).arg(Commons.I18n.formatNumber((root.readerData || []).length))].join("  ·  ")
-            color: Color.menu.text
-            opacity: 0.45
-            font.family: Style.font.family
-            font.pixelSize: Style.font.caption
-          }
-        }
-
-        Rectangle {
-          id: readerRule
-          anchors.top: readerHeader.bottom
-          anchors.topMargin: Style.space(14)
-          anchors.horizontalCenter: parent.horizontalCenter
-          width: reader.column
-          height: Style.spacing.hairline
-          color: Color.menu.text
-          opacity: 0.12
-        }
-
-        ListView {
-          id: readerList
-          anchors.top: readerRule.bottom
-          anchors.bottom: parent.bottom
-          anchors.horizontalCenter: parent.horizontalCenter
-          width: reader.column
-          clip: true
-          spacing: 0
-          boundsBehavior: Flickable.StopAtBounds
-          model: root.readerData || []
-          header: Item { width: 1; height: Style.space(14) }
-          footer: Item { width: 1; height: Style.space(6) }
-          onMovementStarted: readerGlide.stop()
-
-          // Who and when above each change of speaker; the same speaker's
-          // messages in a row sit closer, without repeating it.
-          delegate: Column {
-            id: readerItem
-            required property var modelData
-            required property int index
-            readonly property var prev: index > 0 && root.readerData ? root.readerData[index - 1] : null
-            readonly property bool newSpeaker: !prev || prev.role !== modelData.role
-            readonly property bool mine: modelData.role === "user"
-            width: readerList.width
-            topPadding: index === 0 ? 0 : newSpeaker ? Style.space(18) : Style.space(6)
-            spacing: Style.space(5)
-
-            Text {
-              visible: readerItem.newSpeaker
-              width: parent.width
-              horizontalAlignment: readerItem.mine ? Text.AlignRight : Text.AlignLeft
-              textFormat: Text.PlainText
-              text: (readerItem.mine ? strings.t("you") : "Claude")
-                + (readerItem.modelData.ts ? "  ·  " + root.messageTime(readerItem.modelData.ts, readerItem.prev) : "")
-              color: readerItem.mine ? root.accent : root.claudeTone
-              opacity: 0.8
-              font.family: Style.font.family
-              font.pixelSize: Style.font.caption
-              font.bold: true
-            }
-
-            ChatBubble {
-              width: parent.width
-              message: readerItem.modelData
-              full: true
-              claudeTone: root.claudeTone
-              query: root.readerQuery
-              markColor: root.markHex
-            }
-          }
-
-          NumberAnimation {
-            id: readerGlide
-            target: readerList
-            property: "contentY"
-            duration: Style.duration(180)
-            easing.type: Easing.OutCubic
-          }
-        }
-
-        EdgeFade {
-          anchors.top: readerList.top
-          anchors.horizontalCenter: parent.horizontalCenter
-          width: reader.column
-          height: Style.space(28)
-          visible: !readerList.atYBeginning
-        }
-
-        EdgeFade {
-          reversed: true
-          anchors.bottom: readerList.bottom
-          anchors.horizontalCenter: parent.horizontalCenter
-          width: reader.column
-          height: Style.space(20)
-          visible: !readerList.atYEnd
-        }
-
-        Text {
-          anchors.centerIn: readerList
-          visible: !root.readerData || root.readerData.length === 0
-          textFormat: Text.PlainText
-          text: root.readerData === null ? strings.t("loading") : strings.t("preview.empty")
-          color: Color.menu.text
-          opacity: 0.4
-          font.family: Style.font.family
-          font.pixelSize: Style.font.bodySmall
-        }
-
-      }
+      ReaderView { id: readerView; anchors.fill: parent; menu: root; strings: root.translations }
 
       Row {
         visible: !root.readerOpen && !root.helpOpen
@@ -1478,206 +959,7 @@ Item {
               boundsBehavior: Flickable.StopAtBounds
               highlightMoveDuration: 0
 
-              delegate: Item {
-                id: row
-                required property var modelData
-                required property int index
-                readonly property var session: modelData.session || null
-                readonly property bool current: !modelData.header && modelData.sessionIndex === root.selectedIndex
-                readonly property bool untitled: !modelData.header && Model.isUntitled(session)
-                width: ListView.view.width
-                height: modelData.header ? root.groupH : root.rowH
-
-                // ---- day header: the label in the theme's warm tone, then a rule to the edge ----
-                Item {
-                  visible: row.modelData.header
-                  anchors.fill: parent
-                  anchors.leftMargin: Style.space(14)
-                  anchors.rightMargin: Style.space(14)
-
-                  readonly property bool pinnedGroup: row.modelData.header && row.modelData.group.kind === "pinned"
-                  readonly property color tone: pinnedGroup ? root.goldTone : root.claudeTone
-
-                  Text {
-                    id: groupStar
-                    visible: parent.pinnedGroup
-                    anchors.left: parent.left
-                    anchors.verticalCenter: groupText.verticalCenter
-                    textFormat: Text.PlainText
-                    text: "󰓎"
-                    color: parent.tone
-                    font.family: Style.font.family
-                    font.pixelSize: Style.font.bodySmall
-                  }
-
-                  Text {
-                    id: groupText
-                    anchors.left: parent.pinnedGroup ? groupStar.right : parent.left
-                    anchors.leftMargin: parent.pinnedGroup ? Style.space(6) : 0
-                    anchors.bottom: parent.bottom
-                    anchors.bottomMargin: Style.space(4)
-                    textFormat: Text.PlainText
-                    text: row.modelData.header ? root.groupLabel(row.modelData.group).toUpperCase() : ""
-                    color: parent.tone
-                    font.family: Style.font.family
-                    font.pixelSize: Style.font.caption
-                    font.letterSpacing: 1.2
-                    font.bold: true
-                  }
-
-                  Rectangle {
-                    anchors.left: groupText.right
-                    anchors.leftMargin: Style.space(10)
-                    anchors.right: parent.right
-                    anchors.verticalCenter: groupText.verticalCenter
-                    height: Style.spacing.hairline
-                    color: Qt.rgba(parent.tone.r, parent.tone.g, parent.tone.b, 0.3)
-                  }
-                }
-
-                // ---- chat row ----
-                Item {
-                  visible: !row.modelData.header
-                  anchors.fill: parent
-
-                  Rectangle {
-                    anchors.fill: parent
-                    anchors.margins: Style.space(1)
-                    radius: Style.cornerRadius
-                    color: row.current ? Color.menu.selectedBackground
-                      : rowMouse.containsMouse ? Qt.rgba(Color.menu.text.r, Color.menu.text.g, Color.menu.text.b, 0.03)
-                      : "transparent"
-                  }
-
-                  // Where the keyboard is.
-                  Rectangle {
-                    visible: row.current
-                    anchors.left: parent.left
-                    anchors.leftMargin: Style.space(1)
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: Math.max(2, Style.space(3))
-                    height: parent.height - Style.space(18)
-                    radius: width / 2
-                    color: root.accent
-                  }
-
-                  Column {
-                    anchors.left: parent.left
-                    anchors.leftMargin: Style.space(14)
-                    anchors.right: rightSide.left
-                    anchors.rightMargin: Style.space(12)
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: Style.space(3)
-
-                    Item {
-                      width: parent.width
-                      height: titleText.implicitHeight
-
-                      // The searched words, under a highlighter in the theme's warm color.
-                      MatchMarks {
-                        anchors.fill: parent
-                        visible: !row.untitled && root.query !== "" && !root.deep
-                        text: row.session ? row.session.title : ""
-                        ranges: row.session && root.query !== "" ? Model.matchRanges(row.session.title, root.query) : []
-                        font: titleText.font
-                      }
-
-                      Text {
-                        id: titleText
-                        width: parent.width
-                        textFormat: Text.PlainText
-                        elide: Text.ElideRight
-                        text: row.untitled ? strings.t("untitled") : row.session ? row.session.title : ""
-                        color: row.current ? root.accent : Color.menu.text
-                        opacity: row.untitled ? 0.55 : row.session && row.session.resumable ? 1 : 0.55
-                        font.family: Style.font.family
-                        font.pixelSize: root.titleSize
-                        font.italic: row.untitled
-                      }
-                    }
-
-                    Item {
-                      width: parent.width
-                      height: subtitleText.implicitHeight
-
-                      // In a deep search, the found words in the passage.
-                      MatchMarks {
-                        anchors.fill: parent
-                        visible: root.deep
-                        text: subtitleText.text
-                        ranges: root.deep ? Model.matchRanges(subtitleText.text, root.query) : []
-                        font: subtitleText.font
-                      }
-
-                      Text {
-                        id: subtitleText
-                        width: parent.width
-                        textFormat: Text.PlainText
-                        // A path keeps both ends; a passage keeps its start, where the match is.
-                        elide: root.deep ? Text.ElideRight : Text.ElideMiddle
-                        text: row.session ? root.rowSubtitle(row.session) : ""
-                        color: Color.menu.text
-                        opacity: root.deep ? 0.7 : 0.45
-                        font.family: Style.font.family
-                        font.pixelSize: Style.font.caption
-                      }
-                    }
-                  }
-
-                  Row {
-                    id: rightSide
-                    anchors.right: parent.right
-                    anchors.rightMargin: Style.space(14)
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: Style.space(10)
-
-                    Text {
-                      visible: row.session !== null && row.session.pinned
-                      anchors.verticalCenter: parent.verticalCenter
-                      textFormat: Text.PlainText
-                      text: "󰐃"
-                      color: root.claudeTone
-                      font.family: Style.font.family
-                      font.pixelSize: Style.font.bodySmall
-                    }
-
-                    StatusPill {
-                      visible: row.session !== null && row.session.running
-                      anchors.verticalCenter: parent.verticalCenter
-                      text: strings.t("running")
-                      tone: root.accent
-                    }
-
-                    Text {
-                      anchors.verticalCenter: parent.verticalCenter
-                      textFormat: Text.PlainText
-                      text: row.session ? root.rowTime(row.session, row.modelData.group) : ""
-                      color: Color.menu.text
-                      opacity: 0.45
-                      font.family: Style.font.family
-                      font.pixelSize: Style.font.caption
-                    }
-                  }
-
-                  MouseArea {
-                    id: rowMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    acceptedButtons: Qt.LeftButton | Qt.RightButton
-                    onPositionChanged: function(m) {
-                      var p = mapToItem(null, m.x, m.y)
-                      if (root.pointerOrigin.x < 0) { root.pointerOrigin = p; return }
-                      if (Math.abs(p.x - root.pointerOrigin.x) + Math.abs(p.y - root.pointerOrigin.y) < 4) return
-                      if (root.selectedIndex !== row.modelData.sessionIndex) root.selectedIndex = row.modelData.sessionIndex
-                    }
-                    onClicked: function(m) {
-                      root.selectedIndex = row.modelData.sessionIndex
-                      if (m.button === Qt.RightButton) root.copy(row.session)
-                      else root.resume(row.session)
-                    }
-                  }
-                }
-              }
+              delegate: SessionRow { menu: root; strings: root.translations }
             }
 
             EdgeFade {
@@ -1734,149 +1016,13 @@ Item {
         }
 
         // ---- right: the selected chat's last messages, newest at the bottom ----
-        Item {
+        PreviewPane {
+          id: previewPane
           visible: root.previewShown
           width: root.previewW
           height: parent.height
-
-          Column {
-            id: previewHeader
-            width: parent.width
-            spacing: Style.space(4)
-
-            Item {
-              width: parent.width
-              height: root.headerH - Style.space(14)
-
-              Text {
-                anchors.left: parent.left
-                anchors.right: headerPill.left
-                anchors.rightMargin: Style.space(10)
-                anchors.bottom: parent.bottom
-                textFormat: Text.PlainText
-                elide: Text.ElideRight
-                text: !root.selected ? ""
-                  : Model.isUntitled(root.selected) ? strings.t("untitled") : root.selected.title
-                color: Color.menu.text
-                font.family: Style.font.family
-                font.pixelSize: Style.font.body
-                font.bold: true
-                font.italic: root.selected !== null && Model.isUntitled(root.selected)
-              }
-
-              StatusPill {
-                id: headerPill
-                visible: root.selected !== null && root.selected.running
-                width: visible ? implicitWidth : 0
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                text: strings.t("running")
-                tone: root.accent
-              }
-            }
-
-            Text {
-              width: parent.width
-              textFormat: Text.PlainText
-              elide: Text.ElideMiddle
-              text: !root.selected ? ""
-                : [root.selected.projectShort,
-                   root.capitalized(new Date(root.selected.last).toLocaleString(root.labelLocale, "dddd d MMM, HH:mm")),
-                   strings.tn("prompts", root.selected.prompts).arg(Commons.I18n.formatNumber(root.selected.prompts))].join("  ·  ")
-              color: Color.menu.text
-              opacity: 0.45
-              font.family: Style.font.family
-              font.pixelSize: Style.font.caption
-            }
-          }
-
-          Rectangle {
-            id: previewRule
-            anchors.top: previewHeader.bottom
-            anchors.topMargin: Style.space(14)
-            width: parent.width
-            height: Style.spacing.hairline
-            color: Color.menu.text
-            opacity: 0.12
-          }
-
-          Flickable {
-            id: previewScroll
-            anchors.top: previewRule.bottom
-            anchors.topMargin: Style.space(2)
-            anchors.bottom: parent.bottom
-            width: parent.width
-            contentWidth: width
-            contentHeight: previewColumn.implicitHeight
-            clip: true
-            boundsBehavior: Flickable.StopAtBounds
-            // Land on the newest message whenever a chat's preview arrives.
-            onContentHeightChanged: root.landPreview()
-            // A wheel or drag takes over from a glide in progress.
-            onMovementStarted: previewGlide.stop()
-
-            NumberAnimation {
-              id: previewGlide
-              target: previewScroll
-              property: "contentY"
-              duration: Style.duration(180)
-              easing.type: Easing.OutCubic
-            }
-
-            Column {
-              id: previewColumn
-              width: previewScroll.width
-              topPadding: Style.space(14)
-              bottomPadding: Style.space(4)
-              spacing: Style.space(14)
-
-              // Your messages in an accent-tinted bubble on the right,
-              // Claude's in a faint warm one on the left.
-              Repeater {
-                model: root.preview || []
-
-                ChatBubble {
-                  required property var modelData
-                  width: previewColumn.width
-                  message: modelData
-                  claudeTone: root.claudeTone
-                  query: root.previewQuery
-                  markColor: root.markHex
-                }
-              }
-            }
-          }
-
-          EdgeFade {
-            anchors.top: previewScroll.top
-            width: parent.width
-            height: Style.space(28)
-            visible: previewScroll.contentY > 1
-          }
-
-          EdgeFade {
-            reversed: true
-            anchors.bottom: previewScroll.bottom
-            width: parent.width
-            height: Style.space(20)
-            visible: previewScroll.contentY + previewScroll.height < previewScroll.contentHeight - 1
-          }
-
-          Text {
-            anchors.centerIn: previewScroll
-            width: parent.width
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.Wrap
-            visible: !root.preview || root.preview.length === 0
-            textFormat: Text.PlainText
-            text: !root.selected ? ""
-              : root.preview === null ? strings.t("loading")
-              : strings.t("preview.empty")
-            color: Color.menu.text
-            opacity: 0.4
-            font.family: Style.font.family
-            font.pixelSize: Style.font.bodySmall
-          }
+          menu: root
+          strings: root.translations
         }
       }
     }

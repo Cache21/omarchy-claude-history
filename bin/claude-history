@@ -21,10 +21,14 @@
 # Sessions come from ~/.claude/history.jsonl (one line per prompt), enriched with
 # the AI-generated title stored in each session's transcript under
 # ~/.claude/projects/. A session without a transcript can no longer be resumed.
+# Reading transcripts (list, preview, full, transcript, rename, search) is done
+# by claude_history.py; this script keeps the actions that touch the desktop.
 set -euo pipefail
 
 CLAUDE_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
-PINS_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy-claude-history/pins"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy-claude-history"
+PINS_FILE="$STATE_DIR/pins"
+HERE=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
 UUID_RE='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
 
 valid_id() { [[ $1 =~ $UUID_RE ]]; }
@@ -39,117 +43,12 @@ claude_bin() {
   return 1
 }
 
-cmd_list() {
-  /usr/bin/python3 -I - "$CLAUDE_DIR" "$PINS_FILE" <<'PY'
-import json, os, re, sys, glob
-
-claude_dir = sys.argv[1]
-try:
-    with open(sys.argv[2], encoding="utf-8") as f:
-        pins = {l.strip() for l in f if l.strip()}
-except OSError:
-    pins = set()
-uuid_re = re.compile(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')
-MAX_SESSIONS = 500
-MAX_TEXT = 240
-
-def clean(s, n=MAX_TEXT):
-    s = " ".join(str(s or "").split())
-    return s if len(s) <= n else s[: n - 1] + "…"
-
-sessions = {}
-try:
-    with open(os.path.join(claude_dir, "history.jsonl"), encoding="utf-8", errors="replace") as f:
-        for line in f:
-            try:
-                e = json.loads(line)
-            except Exception:
-                continue
-            sid = e.get("sessionId")
-            if not isinstance(sid, str) or not uuid_re.match(sid):
-                continue
-            ts = e.get("timestamp")
-            if not isinstance(ts, (int, float)):
-                continue
-            text = e.get("display") if isinstance(e.get("display"), str) else ""
-            s = sessions.get(sid)
-            if s is None:
-                s = sessions[sid] = {"id": sid, "project": "", "first": ts, "last": ts,
-                                     "prompts": 0, "firstPrompt": "", "lastPrompt": ""}
-            s["prompts"] += 1
-            if isinstance(e.get("project"), str):
-                s["project"] = e["project"][:1024]
-            if ts <= s["first"]:
-                s["first"] = ts
-            if ts >= s["last"]:
-                s["last"] = ts
-                if text.strip():
-                    s["lastPrompt"] = text
-            # The first real prompt names the session; slash commands are noise.
-            if text.strip() and not s["firstPrompt"] and not text.lstrip().startswith("/"):
-                s["firstPrompt"] = text
-except FileNotFoundError:
-    pass
-
-# Transcripts: which sessions can still be resumed, and their AI titles.
-titles, resumable = {}, set()
-for path in glob.glob(os.path.join(claude_dir, "projects", "*", "*.jsonl")):
-    sid = os.path.basename(path)[:-6]
-    if sid not in sessions:
-        continue
-    resumable.add(sid)
-    custom = ai = None
-    try:
-        with open(path, encoding="utf-8", errors="replace") as f:
-            for line in f:
-                if '"custom-title"' in line or '"ai-title"' in line:
-                    try:
-                        e = json.loads(line)
-                    except Exception:
-                        continue
-                    if e.get("type") == "custom-title" and isinstance(e.get("customTitle"), str):
-                        custom = e["customTitle"]
-                    elif e.get("type") == "ai-title" and isinstance(e.get("aiTitle"), str):
-                        ai = e["aiTitle"]
-    except OSError:
-        continue
-    if custom or ai:
-        titles[sid] = custom or ai
-
-# Sessions running right now: Claude Code keeps <pid>.json per live process.
-# procStart is the process start time, so a recycled pid doesn't count.
-live = set()
-for path in glob.glob(os.path.join(claude_dir, "sessions", "*.json")):
-    try:
-        with open(path, encoding="utf-8") as f:
-            rec = json.load(f)
-        pid = int(rec.get("pid"))
-        with open(f"/proc/{pid}/stat") as f:
-            start = f.read().rsplit(")", 1)[1].split()[19]
-        if str(rec.get("procStart")) == start and isinstance(rec.get("sessionId"), str):
-            live.add(rec["sessionId"])
-    except Exception:
-        continue
-
-home = os.path.expanduser("~")
-out = []
-for s in sorted(sessions.values(), key=lambda s: s["last"], reverse=True)[:MAX_SESSIONS]:
-    project = s["project"]
-    short = "~" + project[len(home):] if project == home or project.startswith(home + "/") else project
-    out.append({
-        "id": s["id"],
-        "title": clean(titles.get(s["id"]) or s["firstPrompt"] or s["lastPrompt"] or s["id"], 160),
-        "prompt": clean(s["lastPrompt"] or s["firstPrompt"]),
-        "project": project,
-        "projectShort": clean(short, 120),
-        "last": int(s["last"]),
-        "prompts": s["prompts"],
-        "resumable": s["id"] in resumable,
-        "running": s["id"] in live,
-        "pinned": s["id"] in pins,
-    })
-json.dump(out, sys.stdout, ensure_ascii=False)
-PY
+# The data commands live in claude_history.py, beside this script. It is
+# imported rather than run, so Python keeps its compiled bytecode in
+# bin/__pycache__ instead of compiling it on every call.
+py() {
+  exec /usr/bin/python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import claude_history as c; sys.exit(c.main(sys.argv[2:]))' \
+    "$HERE" "$1" "$CLAUDE_DIR" "$STATE_DIR" "${@:2}"
 }
 
 # The pid of the live process running session <id>, if any.
@@ -239,270 +138,6 @@ cmd_copy() {
   printf 'cd %q && claude --resume %s' "$dir" "$id" | wl-copy
 }
 
-cmd_preview() {
-  local id=${1:-} query=${2:-}
-  valid_id "$id" || { echo "invalid session id" >&2; exit 2; }
-  local f
-  f=$(compgen -G "$CLAUDE_DIR/projects/*/$id.jsonl" | head -n1) || true
-  [[ -n $f ]] || { echo '[]'; exit 0; }
-  transcript_py "$f" preview "$query"
-}
-
-transcript_py() {
-  /usr/bin/python3 -I - "$1" "$2" "${3:-}" <<'PY'
-# The last messages of a transcript, with their markdown turned into plain
-# blocks the panel draws itself: {"role", "blocks": [{"t": kind, "x": text}]}.
-# Kinds: p (paragraph), h (heading), li (list item), q (quote), code,
-# math (display formula, flattened to one line), table (one row per line).
-import json, re, sys, unicodedata
-from datetime import datetime
-MODE = sys.argv[2]
-QUERY = sys.argv[3][:200] if len(sys.argv) > 3 else ""
-
-def fold(t):
-    return "".join(c for c in unicodedata.normalize("NFD", t.lower()) if not unicodedata.combining(c))
-
-WORDS = [w for w in fold(QUERY).split() if not w.startswith("@")]
-FOCUS = max(WORDS, key=len) if WORDS else ""
-MAX_MESSAGES, MAX_BLOCKS, MAX_CHARS = {"preview": (16, 10, 900), "full": (2000, 300, 20000)}.get(MODE, (10**9, 10**9, 10**9))
-
-GREEK = {n: c for n, c in zip(
-    "alpha beta gamma delta epsilon varepsilon zeta eta theta vartheta iota kappa lambda mu nu xi pi rho sigma tau upsilon phi varphi chi psi omega Gamma Delta Theta Lambda Xi Pi Sigma Phi Psi Omega".split(),
-    "αβγδεεζηθθικλμνξπρστυφφχψωΓΔΘΛΞΠΣΦΨΩ")}
-SYMBOLS = {"cdot": "·", "times": "×", "le": "≤", "leq": "≤", "ge": "≥", "geq": "≥", "neq": "≠", "ne": "≠",
-           "approx": "≈", "sim": "∼", "pm": "±", "sum": "∑", "prod": "∏", "int": "∫", "infty": "∞",
-           "to": "→", "rightarrow": "→", "leftarrow": "←", "Rightarrow": "⇒", "in": "∈", "partial": "∂",
-           "sqrt": "√", "ldots": "…", "dots": "…", "cdots": "⋯", "mid": "|", "quad": " ", "qquad": " ",
-           "left": "", "right": "", "big": "", "Big": "", "displaystyle": ""}
-SUB = dict(zip("0123456789+-=()aehijklmnoprstuvx", "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓ"))
-SUP = dict(zip("0123456789+-=()ni", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱ"))
-
-def tex(t):
-    """LaTeX to readable Unicode: the common cases, not a renderer."""
-    def known(m):
-        name = m.group(1)
-        if name in GREEK: return GREEK[name] + " "
-        if name in SYMBOLS: return SYMBOLS[name] + " "
-        return m.group(0)
-    # Known symbols first, while every command still ends at a backslash or brace.
-    t = re.sub(r"\\([A-Za-z]+)(?![A-Za-z])", known, t)
-    for _ in range(3):
-        t = re.sub(r"\\(?:text|mathrm|mathbf|mathit|mathcal|mathbb|mathsf|mathscr|operatorname|textbf|boldsymbol)\{([^{}]*)\}", r" \1 ", t)
-        t = re.sub(r"\\(?:underbrace|overbrace)\{([^{}]*)\}(?:[_^]\{[^{}]*\})?", r"\1", t)
-        t = re.sub(r"\\(?:hat|widehat)(?:\{\s*(\w)\s*\}|\s*([^\W_])(?![^\W_]))", lambda m: (m.group(1) or m.group(2)) + "\u0302", t)
-        t = re.sub(r"\\(?:bar|overline)(?:\{\s*(\w)\s*\}|\s*([^\W_])(?![^\W_]))", lambda m: (m.group(1) or m.group(2)) + "\u0304", t)
-        t = re.sub(r"\\(?:bar|overline)\{\s*([^{}]*?)\s*\}", lambda m: "".join(c + "\u0305" for c in m.group(1)), t)
-        t = re.sub(r"\\widehat\{\s*([^{}]*?)\s*\}", r"\1", t)
-        t = re.sub(r"\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}", r"(\1)/(\2)", t)
-        t = re.sub(r"\\sqrt\{([^{}]*)\}", r"√(\1)", t)
-    t = re.sub(r"\\(?:mathcal|mathbb|mathsf|mathscr|mathbf|mathrm)\s+(\w)", r"\1", t)
-    t = re.sub(r"\\[,;:! ]", " ", t)
-    t = re.sub(r"\\([A-Za-z]+)", r"\1", t)          # anything left: its bare name
-    def script(table, mark):
-        def repl(m):
-            body = m.group(1) if m.group(1) is not None else m.group(2)
-            body = body.strip()
-            if body and all(c in table for c in body):
-                return "".join(table[c] for c in body)
-            return mark + body if len(body) == 1 else mark + "(" + body + ")"
-        return repl
-    t = re.sub(r"\s+([_^])", r"\1", t)             # "β _0" -> "β_0"
-    t = re.sub(r"_\{([^{}]*)\}|_([A-Za-z0-9])", script(SUB, "_"), t)
-    t = re.sub(r"\^\{([^{}]*)\}|\^([A-Za-z0-9])", script(SUP, "^"), t)
-    t = t.replace("{", "").replace("}", "")
-    t = re.sub(r"\s+([,.;:)])", r"\1", t)
-    return " ".join(t.split())
-
-# Inline emphasis survives as pairs of Unicode noncharacters, which never occur
-# in real text (any in the input are dropped first); the panel turns them into
-# bold, italic and code chips. B/b bold, I/i italic, C/c code.
-MB, Mb, MI, Mi, MC, Mc = "\ufdd0", "\ufdd1", "\ufdd2", "\ufdd3", "\ufdd4", "\ufdd5"
-MARKS = re.compile("[\ufdd0-\ufdef]")
-
-def inline(t):
-    t = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", t)          # images -> alt text
-    t = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", t)           # links -> text
-    # Inline code first, its * and _ hidden from the emphasis rules below.
-    t = re.sub(r"`([^`]+)`", lambda m: MC + m.group(1).replace("*", "\ufdd6").replace("_", "\ufdd7") + Mc, t)
-    t = re.sub(r"(\*\*|__)(.+?)\1", lambda m: MB + m.group(2) + Mb, t)                 # bold
-    t = re.sub(r"(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?!\w)", lambda m: MI + m.group(1) + Mi, t)  # italic
-    t = t.replace("\ufdd6", "*").replace("\ufdd7", "_")
-    t = re.sub(r"\$([^$\n]+)\$", lambda m: tex(m.group(1)), t)  # inline math
-    t = re.sub(r"<[^>\n]{1,80}>", "", t)                     # stray tags
-    return " ".join(t.split())
-
-def blocks_of(text, focus=""):
-    text = MARKS.sub("", text)
-    out, para = [], []
-    def flush():
-        if para:
-            out.append({"t": "p", "x": inline(" ".join(para))})
-            para.clear()
-    lines = text.split("\n")
-    i = 0
-    while i < len(lines):
-        raw = lines[i]; line = raw.strip()
-        if line.startswith("```"):
-            lang = re.match(r"```\s*([\w+#.-]{1,20})", line)
-            flush(); body = []; i += 1
-            while i < len(lines) and not lines[i].strip().startswith("```"):
-                body.append(lines[i].rstrip()); i += 1
-            if len(body) > 8 and MODE == "preview": body = body[:8] + ["…"]
-            out.append({"t": "code", "x": "\n".join(body), "l": lang.group(1).lower() if lang else ""})
-        elif line.startswith("$$"):
-            flush(); body = [line[2:]]
-            if not (len(line) > 2 and line.endswith("$$")):
-                i += 1
-                while i < len(lines) and "$$" not in lines[i]:
-                    body.append(lines[i].strip()); i += 1
-                if i < len(lines): body.append(lines[i].strip())
-            formula = " ".join(" ".join(body).replace("$$", " ").split())
-            if formula: out.append({"t": "math", "x": tex(formula)})
-        elif re.match(r"^#{1,6}\s", line):
-            flush(); out.append({"t": "h", "x": inline(line.lstrip("#"))})
-        elif line.startswith(">"):
-            flush(); out.append({"t": "q", "x": inline(line.lstrip("> "))})
-        elif re.match(r"^([-*+]|\d+[.)])\s+", line):
-            flush()
-            m = re.match(r"^(\d+[.)])\s+(.*)", line)
-            out.append({"t": "li", "x": (m.group(1) + " " + inline(m.group(2))) if m else "• " + inline(line[1:])})
-        elif line.startswith("|"):
-            flush()
-            # Rows by line, cells by tab; a separator under the first row makes it a header.
-            if re.match(r"^\|[\s:|-]+\|?$", line):
-                if out and out[-1]["t"] == "table" and "\n" not in out[-1]["x"]:
-                    out[-1]["h"] = True
-            else:
-                row = "\t".join(inline(c).replace("\t", " ") for c in line.strip().strip("|").split("|"))
-                if out and out[-1]["t"] == "table": out[-1]["x"] += "\n" + row
-                else: out.append({"t": "table", "x": row, "h": False})
-        elif re.match(r"^(-{3,}|\*{3,}|_{3,})$", line) or not line:
-            flush()
-        else:
-            para.append(line)
-        i += 1
-    flush()
-    # The message a search landed on starts just before the block that matched,
-    # and a long block is cut so the match stays in view.
-    if focus:
-        at = next((k for k, b in enumerate(out) if focus in fold(b["x"])), -1)
-        if at >= 0:
-            b = out[at]
-            pos = fold(b["x"]).find(focus)
-            if len(b["x"]) > MAX_CHARS and pos > MAX_CHARS - 200:
-                cut = max(0, pos - 160)
-                out[at] = dict(b, x="…" + b["x"][cut:])
-            start = max(0, at - 1)
-            out = ([{"t": "p", "x": "…"}] if start > 0 else []) + out[start:]
-    # Bound the message: whole blocks while they fit, then an ellipsis.
-    kept, used = [], 0
-    for b in out:
-        if not b["x"]: continue
-        if len(kept) >= MAX_BLOCKS or used >= MAX_CHARS:
-            kept.append({"t": "p", "x": "…"}); break
-        if used + len(b["x"]) > MAX_CHARS:
-            b = dict(b, x=b["x"][: MAX_CHARS - used].rstrip() + "…")
-        kept.append(b); used += len(b["x"])
-    return kept
-
-msgs = []
-with open(sys.argv[1], encoding="utf-8", errors="replace") as f:
-    for line in f:
-        if '"type":"user"' not in line and '"type":"assistant"' not in line:
-            continue
-        try:
-            e = json.loads(line)
-        except Exception:
-            continue
-        if e.get("isSidechain") or e.get("isMeta") or e.get("isCompactSummary") or e.get("type") not in ("user", "assistant"):
-            continue
-        content = (e.get("message") or {}).get("content")
-        if isinstance(content, str):
-            parts = [content]
-        elif isinstance(content, list):
-            parts = [b.get("text", "") for b in content
-                     if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)]
-        else:
-            continue
-        text = "\n".join(p for p in parts if p.strip())
-        # Tool results, slash-command echoes and reminders are not conversation.
-        if not text.strip() or text.lstrip().startswith("<"):
-            continue
-        role = e["type"]
-        ts = 0
-        try:
-            ts = int(datetime.fromisoformat(str(e.get("timestamp")).replace("Z", "+00:00")).timestamp() * 1000)
-        except (TypeError, ValueError):
-            pass
-        if msgs and msgs[-1]["role"] == role == "assistant":
-            msgs[-1]["text"] += "\n\n" + text
-        else:
-            msgs.append({"role": role, "text": text, "ts": ts})
-        if len(msgs) > 4 * MAX_MESSAGES and not WORDS:
-            msgs = msgs[-MAX_MESSAGES:]
-if MODE == "full":
-    # Every message, the first one holding the query marked.
-    hit = -1
-    if WORDS:
-        for k, m in enumerate(msgs):
-            if all(w in fold(" ".join(m["text"].split())) for w in WORDS):
-                hit = k
-                break
-    json.dump([{"role": m["role"], "hit": k == hit, "ts": m["ts"], "blocks": blocks_of(m["text"])}
-               for k, m in enumerate(msgs)][-MAX_MESSAGES:], sys.stdout, ensure_ascii=False)
-elif MODE == "preview":
-    # With a query: the first message holding every word, a few on each side.
-    hit = -1
-    if WORDS:
-        for k, m in enumerate(msgs):
-            ft = fold(" ".join(m["text"].split()))
-            if all(w in ft for w in WORDS):
-                hit = k
-                break
-    if hit >= 0:
-        window = range(max(0, hit - 3), min(len(msgs), hit + 4))
-    else:
-        window = range(max(0, len(msgs) - MAX_MESSAGES), len(msgs))
-    json.dump([{"role": msgs[k]["role"], "hit": k == hit, "ts": msgs[k]["ts"],
-                "blocks": blocks_of(msgs[k]["text"], FOCUS if k == hit else "")} for k in window],
-              sys.stdout, ensure_ascii=False)
-else:
-    # Plain text for a pager; control characters out, so the terminal only shows text.
-    ctl = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
-    out = sys.stdout
-    for m in msgs:
-        out.write("\n━━ " + ("You" if m["role"] == "user" else "Claude") + " " + "━" * 60 + "\n\n")
-        for b in blocks_of(m["text"]):
-            x = ctl.sub("", MARKS.sub("", b["x"]).replace("\t", "  │  ") if b["t"] == "table" else MARKS.sub("", b["x"]))
-            if b["t"] in ("code", "table"):
-                out.write("\n".join("    " + l for l in x.split("\n")) + "\n\n")
-            elif b["t"] == "math":
-                out.write("    ƒ  " + x + "\n\n")
-            elif b["t"] == "h":
-                out.write(x.upper() + "\n\n")
-            elif b["t"] == "q":
-                out.write("  │ " + x + "\n\n")
-            else:
-                out.write(x + "\n\n")
-PY
-}
-
-cmd_full() {
-  local id=${1:-} query=${2:-} f
-  valid_id "$id" || { echo "invalid session id" >&2; exit 2; }
-  f=$(compgen -G "$CLAUDE_DIR/projects/*/$id.jsonl" | head -n1) || true
-  [[ -n $f ]] || { echo '[]'; exit 0; }
-  transcript_py "$f" full "$query"
-}
-
-cmd_transcript() {
-  local id=${1:-} f
-  valid_id "$id" || { echo "invalid session id" >&2; exit 2; }
-  f=$(compgen -G "$CLAUDE_DIR/projects/*/$id.jsonl" | head -n1) || true
-  [[ -n $f ]] || { echo "no transcript" >&2; exit 5; }
-  transcript_py "$f" text
-}
-
 # The whole conversation in a pager, in a new terminal.
 cmd_read() {
   local id=${1:-}
@@ -512,30 +147,6 @@ cmd_read() {
   self=$(readlink -f -- "${BASH_SOURCE[0]}")
   exec setsid -f omarchy-launch-tui --app-id=org.omarchy.claude-transcript --title="Claude transcript" \
     bash -c '"$0" transcript "$1" | LESSUTFCHARDEF=E000-F8FF:p,F0000-FFFFD:p,100000-10FFFD:p less -R +G' "$self" "$id"
-}
-
-# A title of your own, stored the way Claude Code's /rename stores it: a
-# custom-title entry appended to the transcript, which wins over the AI title.
-cmd_rename() {
-  local id=${1:-} title=${2:-} f
-  valid_id "$id" || { echo "invalid session id" >&2; exit 2; }
-  f=$(compgen -G "$CLAUDE_DIR/projects/*/$id.jsonl" | head -n1) || true
-  [[ -n $f ]] || { echo "no transcript" >&2; exit 5; }
-  /usr/bin/python3 -I - "$f" "$id" "$title" <<'PY'
-import json, re, sys
-path, sid, title = sys.argv[1], sys.argv[2], sys.argv[3]
-title = " ".join(re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", title).split())[:200]
-if not title:
-    sys.exit(2)
-line = json.dumps({"type": "custom-title", "customTitle": title, "sessionId": sid}, ensure_ascii=False, separators=(",", ":"))
-with open(path, "rb+") as f:
-    f.seek(0, 2)
-    lead = b""
-    if f.tell() > 0:
-        f.seek(-1, 2)
-        lead = b"" if f.read(1) == b"\n" else b"\n"
-    f.write(lead + line.encode("utf-8") + b"\n")
-PY
 }
 
 cmd_pin() {
@@ -553,82 +164,6 @@ cmd_pin() {
   mv -- "$tmp" "$PINS_FILE"
 }
 
-# Sessions whose conversation (your messages and Claude's replies, not tool
-# output) contains every word of <query>, with a snippet around the first hit.
-# ripgrep narrows the transcripts to the lines with the longest word; Python
-# then checks the rest on the message text only.
-cmd_search() {
-  local query=${1:-}
-  /usr/bin/python3 -I - "$CLAUDE_DIR" "$query" <<'PY'
-import json, os, re, subprocess, sys, unicodedata
-claude_dir, query = sys.argv[1], sys.argv[2][:200]
-uuid_re = re.compile(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')
-MAX_HITS, SNIP = 200, 90
-
-def fold(t):
-    return "".join(c for c in unicodedata.normalize("NFD", t.lower()) if not unicodedata.combining(c))
-
-words = [w for w in fold(query).split() if not w.startswith("@")]
-if not words or sum(map(len, words)) < 3:
-    print("{}"); sys.exit(0)
-
-# The longest word as an accent-tolerant regex for ripgrep.
-ACC = {"a": "aáàâäã", "e": "eéèêë", "i": "iíìîï", "o": "oóòôöõ", "u": "uúùûü", "n": "nñ", "c": "cç"}
-key = max(words, key=len)
-pattern = "".join("[" + ACC[c] + "]" if c in ACC else re.escape(c) for c in key)
-
-root = os.path.join(claude_dir, "projects")
-try:
-    proc = subprocess.run(["rg", "--no-config", "-i", "-uu", "--max-depth", "2", "-g", "*.jsonl",
-                           "-m", "40", "--no-line-number", "--with-filename", "-e", pattern, "--", root],
-                          capture_output=True, timeout=15)
-    lines = proc.stdout.decode("utf-8", "replace").splitlines()
-except (OSError, subprocess.TimeoutExpired):
-    lines = []
-
-def texts(e):
-    if e.get("isSidechain") or e.get("isMeta") or e.get("isCompactSummary") or e.get("type") not in ("user", "assistant"):
-        return []
-    content = (e.get("message") or {}).get("content")
-    if isinstance(content, str):
-        return [content]
-    if isinstance(content, list):
-        return [b["text"] for b in content if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)]
-    return []
-
-hits = {}
-for line in lines:
-    path, sep, data = line.partition(".jsonl:")
-    if not sep:
-        continue
-    sid = os.path.basename(path)
-    if not uuid_re.match(sid) or sid in hits:
-        continue
-    try:
-        e = json.loads(data)
-    except Exception:
-        continue
-    for t in texts(e):
-        if t.lstrip().startswith("<"):
-            continue
-        flat = " ".join(t.split())
-        ft = fold(flat)
-        if all(w in ft for w in words):
-            # fold() keeps one char per source char for Latin text, so the index maps back.
-            at = ft.find(key)
-            if len(ft) != len(flat):
-                at = max(0, min(at, len(flat) - 1))
-            start = max(0, at - 18)
-            snip = flat[start:start + SNIP]
-            snip = re.sub(r"[`*_#$]", "", snip)
-            hits[sid] = ("…" if start > 0 else "") + snip + ("…" if start + SNIP < len(flat) else "")
-            break
-    if len(hits) >= MAX_HITS:
-        break
-json.dump(hits, sys.stdout, ensure_ascii=False)
-PY
-}
-
 # The folder of the focused terminal, or nothing when the focused window
 # is not one (omarchy-cmd-terminal-cwd falls back to $HOME then).
 cmd_context() {
@@ -639,16 +174,11 @@ cmd_context() {
 }
 
 case ${1:-} in
-  list) cmd_list ;;
+  list|preview|full|transcript|rename|search) py "$@" ;;
   resume) shift; cmd_resume "$@" ;;
   copy) shift; cmd_copy "$@" ;;
-  preview) shift; cmd_preview "$@" ;;
   context) cmd_context ;;
-  rename) shift; cmd_rename "$@" ;;
   pin) shift; cmd_pin "$@" ;;
-  search) shift; cmd_search "$@" ;;
-  full) shift; cmd_full "$@" ;;
-  transcript) shift; cmd_transcript "$@" ;;
   read) shift; cmd_read "$@" ;;
   *) echo "usage: claude-history list | resume <id> <dir> | copy <id> <dir> | preview <id> | context | rename <id> <title> | pin <id> | search <query> | full <id> [q] | transcript <id> | read <id>" >&2; exit 2 ;;
 esac

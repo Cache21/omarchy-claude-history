@@ -29,4 +29,39 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 "$h" preview "$id" | grep -q '"hit": true' && fail "no hit without a query"
 "$h" full "$id" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert len(d) == 2 and d[1]["blocks"][0]["x"] == "It races the \ufdd0close\ufdd1 handshake." and d[1]["ts"] == 0' || fail "full transcript as JSON"
 "$h" full "$id" "handshake" | grep -q '"hit": true' || fail "full marks the message a query lands on"
+
+# The title cache: later lines are read on the next list, a replaced file from scratch.
+f="$tmp/projects/-p/$id.jsonl"
+[[ -s $tmp/state/omarchy-claude-history/titles.json ]] || fail "list keeps a title cache"
+printf '{"type":"custom-title","customTitle":"Second name","sessionId":"%s"}\n' "$id" >>"$f"
+"$h" list | grep -q '"title": "Second name"' || fail "cache picks up appended titles"
+printf '{"type":"ai-title","aiTitle":"Half a li' >>"$f"
+"$h" list | grep -q '"title": "Second name"' || fail "an unfinished line is left for later"
+printf 'ne"}\n' >>"$f"
+"$h" list | grep -q '"title": "Second name"' || fail "a custom title wins over a later AI title"
+head -n 2 "$f" >"$f.new"; printf '{"type":"ai-title","aiTitle":"Fresh","sessionId":"%s"}\n' "$id" >>"$f.new"; mv "$f.new" "$f"
+"$h" list | grep -q '"title": "Fresh"' || fail "a replaced transcript is read again"
+echo '{not json' >"$tmp/state/omarchy-claude-history/titles.json"
+"$h" list | grep -q '"title": "Fresh"' || fail "a broken cache is rebuilt"
+
+# Preview of a long chat reads from the end: same messages as reading it whole.
+long=22222222-3333-4444-5555-666666666666
+python3 - "$tmp/projects/-p/$long.jsonl" <<'PY'
+import json, sys
+C = dict(separators=(",", ":"))
+with open(sys.argv[1], "w") as f:
+    for k in range(400):
+        f.write(json.dumps({"type": "user", "message": {"content": f"question {k}"}}, **C) + "\n")
+        f.write(json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "content": "x" * 20000}]}}, **C) + "\n")
+        for part in range(2):
+            f.write(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": f"answer {k} part {part}"}]}}, **C) + "\n")
+PY
+"$h" preview "$long" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+texts = [m["blocks"][0]["x"] for m in d]
+assert len(d) == 16, len(d)
+assert texts[-1] == "answer 399 part 0" and d[-1]["blocks"][1]["x"] == "answer 399 part 1", texts[-1]
+assert texts[0] == "question 392", texts[0]
+' || fail "preview from the end of a long chat"
 echo "helper tests ok"
