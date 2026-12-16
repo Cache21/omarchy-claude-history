@@ -12,14 +12,15 @@ your **Claude Code chat history** and lets you **resume** any chat from the keyb
 <sub>Every chat, project and message in these GIFs is made up.</sub>
 
 - Chats are grouped by day (Today, Yesterday, the weekday, then the month), newest
-  first, with Claude's AI-generated title, the project folder and the number of prompts.
+  first, one line each with Claude's AI-generated title; the selected one also shows
+  its project folder and number of prompts.
 - Every project that still has a resumable chat is a **tab**; the menu opens on the
   tab of the focused terminal's folder.
 - A **preview** of the selected chat's last messages sits beside the list: your
-  messages in an accent bubble, Claude's in a soft warm one, with its markdown cleaned
+  messages in an accent bubble, Claude's as plain text under its name, with its markdown cleaned
   into headings, lists, quotes, code boxes and tables, and LaTeX turned into readable
   Unicode (`\hat\beta_0` → `β̂₀`).
-- Chats that are **running right now** are marked `● open`; resuming one **focuses
+- Chats that are **running right now** carry an accent dot; resuming one **focuses
   its window** (or its tmux pane) instead of starting a second `claude` on the same
   transcript.
 - Searching marks the matching letters with a highlighter, ignoring accents and case.
@@ -28,13 +29,20 @@ your **Claude Code chat history** and lets you **resume** any chat from the keyb
   opens on that message, outlined, with the words highlighted.
 - **Rename** a chat (`Ctrl+E`), with the same `custom-title` entry Claude Code's
   `/rename` writes, and **pin** chats to the top (`Ctrl+S`).
-- Messages keep their **bold**, *italics* and `inline code`; code blocks show their
-  language with comments and strings tinted, and tables are drawn as tables.
+- Messages keep their **bold**, *italics* and `inline code`, and tables are drawn as
+  tables. Code is **syntax-highlighted in any language**, in the colors of your theme's
+  own terminal palette (`colors.toml`): keywords red, functions and types yellow,
+  strings green, numbers magenta, built-ins orange, attributes cyan, calls blue,
+  comments faint italic. About 80 fence names map to a dozen language families, and
+  an unknown one still gets strings, numbers, calls, types and comments.
 - Jump to any project with `Ctrl+P`: type part of its name, `↵` to go. Tabs are ordered
   by number of chats (most first), and the menu opens on the project of the terminal you were in.
 - Scroll the preview (`Ctrl+↑/↓`) or open the **whole conversation** in the reader
-  (`Ctrl+O`): the same bubbles across the card, opened on the newest message, or on
-  the one a message search found.
+  (`Ctrl+O`): read like a document, with times in a gutter, a button back and one to
+  resume, and a map of the chat on the right edge that shows where you are and where a
+  search landed (click it to jump). It opens on the newest message, or on the one a
+  message search found.
+- Keyboard shortcuts stay out of the way: `F1` (or the `?` button) lists them all.
 - Follows your Omarchy theme and language, like the rest of the shell.
 
 ## A closer look
@@ -135,12 +143,14 @@ The payload can carry a search to open with: `'{"query":"omarchy"}'`.
 
 Honors `CLAUDE_CONFIG_DIR`. Session ids are validated as UUIDs and passed as
 arguments, never through a shell. Everything from transcripts is shown as plain
-text, and the search highlight is drawn behind the text rather than as markup.
+text, and the search highlight is drawn behind the text rather than as markup. Code
+colors and formatting are built from fixed styles over fully escaped text, with colors
+validated as `#rrggbb`.
 
 ## Tests
 
 ```bash
-node tests/model.test.js     # filtering, tabs, day groups, highlight ranges, parsing
+node tests/model.test.js     # filtering, tabs, day groups, highlight ranges, parsing, code highlighting
 bash tests/preview.test.sh   # markdown and LaTeX cleanup of the preview
 bash tests/helper.test.sh    # rename, pin, transcript search, plain-text transcript
 ```

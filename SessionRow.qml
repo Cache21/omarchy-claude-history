@@ -3,8 +3,11 @@ import qs.Commons
 import qs.Commons as Commons
 import "Model.js" as Model
 
-// One row of the list: a day header, or a chat with its title, subtitle,
-// pin, open pill and time. The list's model gives modelData and index.
+// One row of the list: a day header, or a chat. A chat is one line (title,
+// an accent dot when it is open in a terminal, the time); the selected one
+// also shows its folder and prompts, and in a message search every row shows
+// the passage where the words were found. The list's model gives modelData
+// and index.
 Item {
   id: row
 
@@ -16,15 +19,16 @@ Item {
   readonly property var session: modelData.session || null
   readonly property bool current: !modelData.header && modelData.sessionIndex === menu.selectedIndex
   readonly property bool untitled: !modelData.header && Model.isUntitled(session)
+  readonly property bool expanded: !modelData.header && (current || (menu.deep && menu.hitsCurrent))
   width: ListView.view.width
-  height: modelData.header ? menu.groupH : menu.rowH
+  height: modelData.header ? menu.groupH : expanded ? menu.rowOpenH : menu.rowH
 
-  // ---- day header: the label in the theme's warm tone, then a rule to the edge ----
+  // ---- day header: the label alone, in the theme's warm tone ----
   Item {
     visible: row.modelData.header
     anchors.fill: parent
-    anchors.leftMargin: Style.space(14)
-    anchors.rightMargin: Style.space(14)
+    anchors.leftMargin: Style.space(12)
+    anchors.rightMargin: Style.space(12)
 
     readonly property bool pinnedGroup: row.modelData.header && row.modelData.group.kind === "pinned"
     readonly property color tone: pinnedGroup ? menu.goldTone : menu.claudeTone
@@ -38,7 +42,7 @@ Item {
       text: "󰓎"
       color: parent.tone
       font.family: Style.font.family
-      font.pixelSize: Style.font.bodySmall
+      font.pixelSize: Style.font.caption
     }
 
     Text {
@@ -53,16 +57,6 @@ Item {
       font.family: Style.font.family
       font.pixelSize: Style.font.caption
       font.letterSpacing: 1.2
-      font.bold: true
-    }
-
-    Rectangle {
-      anchors.left: groupText.right
-      anchors.leftMargin: Style.space(10)
-      anchors.right: parent.right
-      anchors.verticalCenter: groupText.verticalCenter
-      height: Style.spacing.hairline
-      color: Qt.rgba(parent.tone.r, parent.tone.g, parent.tone.b, 0.3)
     }
   }
 
@@ -73,118 +67,102 @@ Item {
 
     Rectangle {
       anchors.fill: parent
-      anchors.margins: Style.space(1)
+      anchors.topMargin: Style.space(1)
+      anchors.bottomMargin: Style.space(1)
       radius: Style.cornerRadius
       color: row.current ? Color.menu.selectedBackground
-        : rowMouse.containsMouse ? Qt.rgba(Color.menu.text.r, Color.menu.text.g, Color.menu.text.b, 0.03)
+        : rowMouse.containsMouse ? Qt.rgba(Color.menu.text.r, Color.menu.text.g, Color.menu.text.b, 0.04)
         : "transparent"
     }
 
-    // Where the keyboard is.
-    Rectangle {
-      visible: row.current
+    Item {
+      id: titleLine
       anchors.left: parent.left
-      anchors.leftMargin: Style.space(1)
-      anchors.verticalCenter: parent.verticalCenter
-      width: Math.max(2, Style.space(3))
-      height: parent.height - Style.space(18)
-      radius: width / 2
-      color: menu.accent
-    }
-
-    Column {
-      anchors.left: parent.left
-      anchors.leftMargin: Style.space(14)
-      anchors.right: rightSide.left
+      anchors.leftMargin: Style.space(12)
+      anchors.right: parent.right
       anchors.rightMargin: Style.space(12)
-      anchors.verticalCenter: parent.verticalCenter
-      spacing: Style.space(3)
+      y: row.expanded ? Style.space(7) : (row.height - height) / 2
+      height: titleText.implicitHeight
 
-      Item {
-        width: parent.width
-        height: titleText.implicitHeight
-
-        // The searched words, under a highlighter in the theme's warm color.
-        MatchMarks {
-          anchors.fill: parent
-          visible: !row.untitled && menu.query !== "" && !menu.deep
-          text: row.session ? row.session.title : ""
-          ranges: row.session && menu.query !== "" ? Model.matchRanges(row.session.title, menu.query) : []
-          font: titleText.font
-        }
-
-        Text {
-          id: titleText
-          width: parent.width
-          textFormat: Text.PlainText
-          elide: Text.ElideRight
-          text: row.untitled ? strings.t("untitled") : row.session ? row.session.title : ""
-          color: row.current ? menu.accent : Color.menu.text
-          opacity: row.untitled ? 0.55 : row.session && row.session.resumable ? 1 : 0.55
-          font.family: Style.font.family
-          font.pixelSize: menu.titleSize
-          font.italic: row.untitled
-        }
+      // The searched words, under a highlighter in the theme's warm color.
+      MatchMarks {
+        anchors.left: parent.left
+        width: titleText.width
+        height: parent.height
+        visible: !row.untitled && menu.query !== "" && !menu.deep
+        text: row.session ? row.session.title : ""
+        ranges: row.session && menu.query !== "" ? Model.matchRanges(row.session.title, menu.query) : []
+        font: titleText.font
       }
 
-      Item {
-        width: parent.width
-        height: subtitleText.implicitHeight
+      Text {
+        id: titleText
+        anchors.left: parent.left
+        width: parent.width - rightSide.width - Style.space(12)
+        textFormat: Text.PlainText
+        elide: Text.ElideRight
+        text: row.untitled ? strings.t("untitled") : row.session ? row.session.title : ""
+        color: row.current ? menu.accent : Color.menu.text
+        opacity: row.untitled ? 0.55 : row.session && row.session.resumable ? 1 : 0.55
+        font.family: Style.font.family
+        font.pixelSize: menu.titleSize
+        font.italic: row.untitled
+      }
 
-        // In a deep search, the found words in the passage.
-        MatchMarks {
-          anchors.fill: parent
-          visible: menu.deep
-          text: subtitleText.text
-          ranges: menu.deep ? Model.matchRanges(subtitleText.text, menu.query) : []
-          font: subtitleText.font
+      Row {
+        id: rightSide
+        anchors.right: parent.right
+        anchors.verticalCenter: titleText.verticalCenter
+        spacing: Style.space(10)
+
+        // Open in a terminal: a dot in the accent.
+        Rectangle {
+          visible: row.session !== null && row.session.running
+          anchors.verticalCenter: parent.verticalCenter
+          width: Math.max(6, Style.space(7))
+          height: width
+          radius: width / 2
+          color: menu.accent
         }
 
         Text {
-          id: subtitleText
-          width: parent.width
+          anchors.verticalCenter: parent.verticalCenter
           textFormat: Text.PlainText
-          // A path keeps both ends; a passage keeps its start, where the match is.
-          elide: menu.deep ? Text.ElideRight : Text.ElideMiddle
-          text: row.session ? menu.rowSubtitle(row.session) : ""
+          text: row.session ? menu.rowTime(row.session, row.modelData.group) : ""
           color: Color.menu.text
-          opacity: menu.deep ? 0.7 : 0.45
+          opacity: 0.45
           font.family: Style.font.family
           font.pixelSize: Style.font.caption
         }
       }
     }
 
-    Row {
-      id: rightSide
-      anchors.right: parent.right
-      anchors.rightMargin: Style.space(14)
-      anchors.verticalCenter: parent.verticalCenter
-      spacing: Style.space(10)
+    Item {
+      visible: row.expanded
+      anchors.left: titleLine.left
+      anchors.right: titleLine.right
+      anchors.top: titleLine.bottom
+      anchors.topMargin: Style.space(3)
+      height: subtitleText.implicitHeight
 
-      Text {
-        visible: row.session !== null && row.session.pinned
-        anchors.verticalCenter: parent.verticalCenter
-        textFormat: Text.PlainText
-        text: "󰐃"
-        color: menu.claudeTone
-        font.family: Style.font.family
-        font.pixelSize: Style.font.bodySmall
-      }
-
-      StatusPill {
-        visible: row.session !== null && row.session.running
-        anchors.verticalCenter: parent.verticalCenter
-        text: strings.t("running")
-        tone: menu.accent
+      // In a deep search, the found words in the passage.
+      MatchMarks {
+        anchors.fill: parent
+        visible: menu.deep
+        text: subtitleText.text
+        ranges: menu.deep ? Model.matchRanges(subtitleText.text, menu.query) : []
+        font: subtitleText.font
       }
 
       Text {
-        anchors.verticalCenter: parent.verticalCenter
+        id: subtitleText
+        width: parent.width
         textFormat: Text.PlainText
-        text: row.session ? menu.rowTime(row.session, row.modelData.group) : ""
+        // A path keeps both ends; a passage keeps its start, where the match is.
+        elide: menu.deep ? Text.ElideRight : Text.ElideMiddle
+        text: row.session && row.expanded ? menu.rowSubtitle(row.session) : ""
         color: Color.menu.text
-        opacity: 0.45
+        opacity: menu.deep ? 0.7 : 0.5
         font.family: Style.font.family
         font.pixelSize: Style.font.caption
       }
@@ -208,5 +186,4 @@ Item {
       }
     }
   }
-
 }

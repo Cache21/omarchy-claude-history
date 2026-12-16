@@ -318,28 +318,213 @@ function splitInline(text) {
   return { plain: plain, spans: spans }
 }
 
-// Comments and strings in a code block: [{start, end, kind: "comment"|"string"}].
-// A small tokenizer, not a highlighter: enough to tell what is not code.
-var HASH_LANGS = ["python", "py", "bash", "sh", "zsh", "fish", "shell", "console", "yaml", "yml", "toml",
-                  "ruby", "rb", "perl", "r", "conf", "ini", "dockerfile", "make", "makefile", "nix", "elixir"]
-var SLASH_LANGS = ["js", "javascript", "ts", "typescript", "tsx", "jsx", "c", "cpp", "c++", "h", "hpp", "java",
-                   "kotlin", "swift", "go", "rust", "rs", "qml", "css", "scss", "dart", "zig", "php", "cs", "json5"]
-var DASH_LANGS = ["sql", "lua", "haskell", "hs"]
+// ---- code highlighting ------------------------------------------------------
+// A small lexer for any language: comments, strings, numbers, keywords, types,
+// definitions, calls, built-ins and attributes, as [{start, end, kind}] that
+// never overlap. Each language family brings its comment style and word lists;
+// a fence without a known language gets a generic family that still finds
+// everything but the language's own keywords. The colors come from the theme's
+// terminal palette (see themeSyntax), so each kind reads the same everywhere.
+
+function words(text) {
+  var set = {}, list = text.split(" ")
+  for (var i = 0; i < list.length; i++) if (list[i]) set[list[i]] = true
+  return set
+}
+
+var CODE_FAMILIES = {
+  python: { line: "#", str: ["'''", '"""', '"', "'"], deco: true,
+    kw: words("and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield match case"),
+    bi: words("True False None self cls print len range open super isinstance enumerate zip map filter sorted min max sum any all repr iter next getattr setattr hasattr"),
+    ty: words("int str float bool bytes list dict set tuple object type complex frozenset bytearray Exception"),
+    def: words("def class") },
+  js: { line: "//", block: true, str: ['"', "'", "`"], deco: true,
+    kw: words("break case catch class const continue debugger default delete do else export extends finally for from function if import in instanceof let new of return static super switch throw try typeof var void while with yield async await interface type enum implements readonly declare namespace as satisfies keyof property signal required"),
+    bi: words("true false null undefined this console NaN Infinity window document globalThis require module exports Math JSON Object Array Promise"),
+    ty: words("string number boolean any unknown never void object bigint symbol int real bool"),
+    def: words("function class interface type enum") },
+  rust: { line: "//", block: true, str: ['"'], chr: true, attr: "#!?\\[[^\\]\\n]*\\]", macro: true,
+    kw: words("as async await break const continue crate dyn else enum extern fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait type unsafe use where while"),
+    bi: words("true false Some None Ok Err"),
+    ty: words("i8 i16 i32 i64 i128 isize u8 u16 u32 u64 u128 usize f32 f64 bool char str String Vec Option Result Box Rc Arc HashMap"),
+    def: words("fn struct enum trait type mod union") },
+  go: { line: "//", block: true, str: ['"', "`"], chr: true,
+    kw: words("break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var"),
+    bi: words("true false nil iota append cap close copy delete len make new panic print println recover"),
+    ty: words("int int8 int16 int32 int64 uint uint8 uint16 uint32 uint64 uintptr float32 float64 complex64 complex128 string bool byte rune error any"),
+    def: words("func type") },
+  c: { line: "//", block: true, str: ['"'], chr: true, pre: true, deco: true,
+    kw: words("break case catch class const constexpr continue default delete do else enum explicit extern final for friend goto if import inline namespace new noexcept operator override package private protected public return sizeof static struct super switch template this throw try typedef typename union using virtual volatile while fun val var when interface implements extends abstract sealed companion is in func let guard defer throws async await yield record"),
+    bi: words("true false null nullptr NULL nil this self std printf println System"),
+    ty: words("int long short char float double void bool unsigned signed size_t auto uint8_t uint16_t uint32_t uint64_t int8_t int16_t int32_t int64_t string String Int Double Float Boolean Long Unit Any"),
+    def: words("class struct enum interface fun func record") },
+  sh: { line: "#", str: ['"', "'"], vars: true,
+    kw: words("if then else elif fi for while until do done case esac in function select return break continue local export readonly declare unset"),
+    bi: words("echo cd printf read exit source set shift test eval exec trap true false sudo cat grep sed awk git ls cp mv rm mkdir chmod chown curl"),
+    ty: {}, def: words("function") },
+  sql: { line: "--", block: true, str: ["'"], fold: true,
+    kw: words("select from where and or not insert into values update set delete create table index view drop alter add column primary key foreign references join left right inner outer full on as group by order having limit offset distinct union all case when then else end is like in between exists returning with begin commit rollback transaction default unique check constraint publication subscription for if replace function returns language trigger schema grant revoke cascade asc desc"),
+    bi: words("count sum avg min max now coalesce true false null current_timestamp"),
+    ty: words("int integer bigint smallint text varchar char boolean bool date time timestamp timestamptz numeric decimal real double serial bigserial uuid jsonb json bytea"),
+    def: {} },
+  lua: { line: "--", str: ['"', "'"],
+    kw: words("and break do else elseif end for function goto if in local not or repeat return then until while"),
+    bi: words("true false nil self print require pairs ipairs table string math vim"),
+    ty: {}, def: words("function") },
+  ruby: { line: "#", str: ['"', "'"],
+    kw: words("alias and begin break case class def do else elsif end ensure for if in module next not or redo rescue retry return super then undef unless until when while yield"),
+    bi: words("true false nil self puts print require attr_accessor attr_reader raise"),
+    ty: {}, def: words("def class module") },
+  conf: { line: "#", str: ['"', "'"], keys: true,
+    kw: {}, bi: words("true false yes no on off null"), ty: {}, def: {} },
+  json: { str: ['"'], keys: true, kw: {}, bi: words("true false null"), ty: {}, def: {} },
+  css: { block: true, str: ['"', "'"], keys: true, deco: true,
+    kw: words("important"), bi: {}, ty: {}, def: {} },
+  // Tags as keywords, attribute names as keys; the text between stays plain.
+  markup: { tags: true, str: ['"', "'"], kw: {}, bi: {}, ty: {}, def: {} },
+  hs: { line: "--", str: ['"'],
+    kw: words("case class data deriving do else if import in infix instance let module newtype of then type where"),
+    bi: words("True False Nothing Just print return map"), ty: words("Int Integer String Bool Double Float Maybe IO"), def: {} },
+  generic: { line: "//", hash: true, block: true, str: ['"', "'", "`"], deco: true,
+    kw: words("if else elif for while do return function func fn def class struct enum import from export let const var match case switch break continue in of new try catch except finally throw raise async await yield public private static use pub mut impl trait interface type package module then end not and or is with as"),
+    bi: words("true false null nil None True False undefined this self"),
+    ty: words("int str string bool float double void char long"),
+    def: words("function func fn def class struct enum trait interface") }
+}
+
+var CODE_LANGS = {
+  python: "python", py: "python", python3: "python", ipython: "python", pyi: "python",
+  js: "js", javascript: "js", jsx: "js", mjs: "js", cjs: "js", ts: "js", typescript: "js", tsx: "js", qml: "js", vue: "js", svelte: "js",
+  rust: "rust", rs: "rust", zig: "rust",
+  go: "go", golang: "go",
+  c: "c", h: "c", cpp: "c", "c++": "c", cc: "c", hpp: "c", cxx: "c", cs: "c", csharp: "c", java: "c", kotlin: "c", kt: "c",
+  kts: "c", scala: "c", swift: "c", dart: "c", php: "c", groovy: "c", objc: "c", glsl: "c", hlsl: "c",
+  sh: "sh", bash: "sh", zsh: "sh", shell: "sh", console: "sh", fish: "sh", ksh: "sh", shellscript: "sh", dockerfile: "sh", make: "sh", makefile: "sh",
+  sql: "sql", psql: "sql", postgres: "sql", postgresql: "sql", mysql: "sql", sqlite: "sql", plsql: "sql",
+  lua: "lua", ruby: "ruby", rb: "ruby", elixir: "ruby", ex: "ruby", crystal: "ruby",
+  toml: "conf", ini: "conf", conf: "conf", cfg: "conf", yaml: "conf", yml: "conf", env: "conf", dotenv: "conf", properties: "conf", hyprlang: "conf",
+  json: "json", jsonc: "json", json5: "json",
+  css: "css", scss: "css", sass: "css", less: "css",
+  haskell: "hs", hs: "hs", elm: "hs", purescript: "hs",
+  html: "markup", htm: "markup", xml: "markup", xhtml: "markup", svg: "markup", jsp: "markup", erb: "markup", jinja: "markup",
+  vue_template: "markup", plist: "markup", xaml: "markup"
+}
+
+function codeFamily(lang) {
+  lang = String(lang || "").toLowerCase().trim()
+  return CODE_FAMILIES[CODE_LANGS[lang] || "generic"]
+}
+
+function escapeRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") }
+
+// The lexer's one regex for a family; the first group that matches wins.
+function codeRegex(f) {
+  var alts = []
+  // 1 comment
+  var com = []
+  if (f.block) com.push("/\\*[\\s\\S]*?(?:\\*/|$(?![\\s\\S]))")
+  if (f.tags) com.push("<!--[\\s\\S]*?(?:-->|$(?![\\s\\S]))|<%--[\\s\\S]*?(?:--%>|$(?![\\s\\S]))")
+  if (f.line === "#") com.push("#[^\\n]*")
+  else if (f.line) com.push(escapeRe(f.line) + "[^\\n]*")
+  // Unknown language: # starts a comment only at a line's start or after a space.
+  if (f.hash) com.push("(?:^|[ \\t])#(?![\\[!{])[^\\n]*")
+  alts.push(com.length ? com.join("|") : "(?!)")
+  // 2 string
+  var str = []
+  for (var i = 0; i < f.str.length; i++) {
+    var q = f.str[i]
+    if (q.length === 3) str.push(escapeRe(q) + "[\\s\\S]*?(?:" + escapeRe(q) + "|$(?![\\s\\S]))")
+    else if (q === "`") str.push("`(?:[^`\\\\]|\\\\[\\s\\S])*`")
+    else str.push(q + "(?:[^" + q + "\\\\\\n]|\\\\.)*" + q)
+  }
+  if (f.chr) str.push("'(?:\\\\.|[^'\\\\\\n])'")
+  alts.push(str.join("|"))
+  // 3 attribute: Rust #[...], decorators and annotations, C preprocessor, shell variables
+  var at = []
+  if (f.attr) at.push(f.attr)
+  if (f.pre) at.push("^[ \\t]*#[ \\t]*[A-Za-z]+")
+  if (f.deco) at.push("@[A-Za-z_][\\w.]*")
+  if (f.vars) at.push("\\$(?:\\{[^}\\n]*\\}|[A-Za-z_]\\w*|[0-9@#?*$!-])")
+  alts.push(at.length ? at.join("|") : "(?!)")
+  // 4 number, with a type suffix (2u64, 1.5f) or a CSS unit
+  alts.push("\\b(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|\\d[\\d_]*(?:\\.\\d[\\d_]*)?(?:[eE][+-]?\\d+)?)(?:[A-Za-z%]\\w*)?|#[0-9a-fA-F]{3,8}\\b")
+  // 5 word, with a Rust macro's !
+  // Letters past ASCII count too, so "asíncrono" stays one word.
+  alts.push("[A-Za-z_\\u00c0-\\uffff][\\w\\u00c0-\\uffff]*" + (f.macro ? "!?" : ""))
+  return new RegExp("(" + alts.join(")|(") + ")", "gm")
+}
+
+// Whether position i of markup sits inside a tag, between its < and >.
+function insideTag(text, i) {
+  return text.lastIndexOf("<", i) > text.lastIndexOf(">", i - 1)
+}
 
 function codeSpans(text, lang) {
-  lang = String(lang || "").toLowerCase()
-  var comment
-  if (HASH_LANGS.indexOf(lang) >= 0) comment = "#[^\\n]*"
-  else if (SLASH_LANGS.indexOf(lang) >= 0) comment = "//[^\\n]*|/\\*[\\s\\S]*?\\*/"
-  else if (DASH_LANGS.indexOf(lang) >= 0) comment = "--[^\\n]*"
-  else comment = "(?:^|\\s)#[^\\n]*|//[^\\n]*"
-  var re = new RegExp("(" + comment + ")|(\"(?:[^\"\\\\\\n]|\\\\.)*\"|'(?:[^'\\\\\\n]|\\\\.)*')", "gm")
-  var spans = [], m
+  text = String(text || "")
+  var f = codeFamily(lang)
+  var re = codeRegex(f), spans = [], m, prevWord = ""
   while ((m = re.exec(text)) !== null) {
     if (m[0].length === 0) { re.lastIndex++; continue }
-    spans.push({ start: m.index, end: m.index + m[0].length, kind: m[1] !== undefined ? "comment" : "string" })
+    var start = m.index, end = start + m[0].length, kind = null
+    if (m[1] !== undefined) {
+      kind = "comment"
+      // The generic # rule may take the space before it.
+      if (/^[ \t]/.test(m[0])) start += 1
+    }
+    else if (m[2] !== undefined) {
+      // A quoted key followed by a colon (JSON, YAML) is a key, not a value.
+      kind = f.keys && /^[ \t]*:/.test(text.slice(end, end + 8)) ? "key" : "string"
+    }
+    else if (m[3] !== undefined) kind = "attr"
+    else if (m[4] !== undefined) kind = "number"
+    else {
+      var w = m[0], k = f.fold ? w.toLowerCase() : w
+      var after = text.slice(end, end + 40)
+      var lineStart = text.lastIndexOf("\n", start - 1) + 1
+      if (f.tags) {
+        // Markup: a tag's name, or an attribute's; text between tags stays plain.
+        if (/<\/?[\w:.-]*$/.test(text.slice(Math.max(0, start - 2), start)) && /[<\/]$/.test(text.slice(0, start))) kind = "keyword"
+        else if (/^[\w:.-]*=/.test(text.slice(start, start + 60)) && /[\s"']$/.test(text.slice(0, start)) && insideTag(text, start)) kind = "key"
+        prevWord = ""
+        if (!kind) continue
+      }
+      // A member (obj.name) is never a keyword: a call when it is called.
+      else if (text.charAt(start - 1) === "." && text.charAt(start - 2) !== ".") kind = /^[ \t]*\(/.test(after) ? "call" : null
+      else if (f.macro && w.charAt(w.length - 1) === "!") kind = "builtin"
+      else if (f.keys && /^[ \t]*[:=](?![:=])/.test(after) && /^[ \t-]*[\w.-]*$/.test(text.slice(lineStart, start))) kind = "key"
+      else if (f.kw[k] === true) kind = "keyword"
+      else if (f.def[prevWord] === true) kind = "def"
+      else if (f.ty[k] === true) kind = "type"
+      else if (f.bi[k] === true) kind = "builtin"
+      else if (!f.fold && /^[A-Z][a-z0-9]\w*$/.test(w)) kind = "type"
+      else if (/^[ \t]*\(/.test(after)) kind = "call"
+      // The word after a definition keyword is the definition's name.
+      prevWord = k
+      if (!kind) continue
+    }
+    if (m[5] === undefined) prevWord = ""
+    spans.push({ start: start, end: end, kind: kind })
   }
   return spans
+}
+
+// The theme's terminal palette (colors.toml, `name = "#rrggbb"` lines) as the
+// color of each kind of code; a name it lacks takes the fallback's.
+var SYNTAX_SLOTS = { keyword: "red", def: "yellow", type: "yellow", string: "green", number: "magenta",
+                     builtin: "orange", attr: "cyan", call: "blue", key: "blue" }
+
+function themeSyntax(toml, fallback) {
+  var pal = {}, lines = String(toml || "").split("\n")
+  for (var i = 0; i < lines.length && i < 400; i++) {
+    var m = /^\s*([a-z_]+)\s*=\s*"(#[0-9a-fA-F]{6})"/.exec(lines[i])
+    if (m) pal[m[1]] = m[2]
+  }
+  var out = {}
+  for (var kind in SYNTAX_SLOTS) {
+    var slot = SYNTAX_SLOTS[kind]
+    out[kind] = safeHex(pal[slot], safeHex((fallback || {})[slot], "#a0a0a0"))
+  }
+  return out
 }
 
 function escapeHtml(t, preserveSpaces) {
@@ -352,14 +537,15 @@ function safeHex(c, fallback) { return /^#[0-9a-fA-F]{6}$/.test(String(c)) ? Str
 
 // Plain text plus styled ranges as rich-text markup. Every character of the
 // text is escaped; the only markup is the spans built here from fixed styles.
-// colors: { mark, chip, comment, string }.
+// colors: { mark, chip, comment } and one per kind of code (SYNTAX_SLOTS).
+var CODE_KINDS = ["comment", "string", "number", "keyword", "def", "type", "builtin", "attr", "call", "key"]
+
 function styledHtml(plain, spans, colors, preserveSpaces) {
   var cuts = [0, plain.length]
   for (var i = 0; i < spans.length; i++) cuts.push(spans[i].start, spans[i].end)
   cuts = cuts.filter(function(v, k, a) { return v >= 0 && v <= plain.length && a.indexOf(v) === k })
              .sort(function(a, b) { return a - b })
   var mark = safeHex(colors.mark, "#806020"), chip = safeHex(colors.chip, "#333344")
-  var comment = safeHex(colors.comment, "#777788"), str = safeHex(colors.string, "#c08060")
   var out = ""
   for (var c = 0; c + 1 < cuts.length; c++) {
     var a = cuts[c], b = cuts[c + 1]
@@ -367,10 +553,13 @@ function styledHtml(plain, spans, colors, preserveSpaces) {
     var on = {}
     for (var j = 0; j < spans.length; j++) if (spans[j].start <= a && spans[j].end >= b) on[spans[j].kind] = true
     var style = []
-    if (on.b) style.push("font-weight:bold")
+    if (on.b || on.def) style.push("font-weight:bold")
     if (on.i || on.comment) style.push("font-style:italic")
-    if (on.comment) style.push("color:" + comment)
-    else if (on.string) style.push("color:" + str)
+    for (var q = 0; q < CODE_KINDS.length; q++) {
+      if (!on[CODE_KINDS[q]]) continue
+      style.push("color:" + safeHex(colors[CODE_KINDS[q]], "#a0a0a0"))
+      break
+    }
     if (on.mark) style.push("background-color:" + mark)
     else if (on.c) style.push("background-color:" + chip)
     var body = escapeHtml(plain.slice(a, b), preserveSpaces || on.c)

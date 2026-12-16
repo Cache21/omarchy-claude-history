@@ -193,17 +193,31 @@ Item {
   readonly property int pad: Style.spacing.panelPadding
   // Chat titles a touch above body size, so they lead their row.
   readonly property int titleSize: Math.round(Style.font.body * 1.1)
-  readonly property int rowH: Math.max(Style.space(50), titleSize + Style.font.caption + Style.space(20))
+  // A chat is one line; the selected one has a second for its folder and prompts.
+  readonly property int rowH: Math.max(Style.space(36), titleSize + Style.space(16))
+  readonly property int rowOpenH: titleSize + Style.font.caption + Style.space(20)
   readonly property int groupH: Style.font.caption + Style.space(16)
   readonly property int headerH: Math.max(Style.space(34), Style.font.subtitle + Style.space(18))
   readonly property int tabsH: Style.font.bodySmall + Style.space(18)
-  readonly property int hintH: Style.font.caption + Style.space(10)
-  readonly property int listH: 9 * rowH + 2 * groupH
-  readonly property int leftW: Math.min(Style.space(560), win.width - Style.space(80))
-  readonly property int previewW: Style.space(480)
+  readonly property int listH: 11 * rowH + rowOpenH + 3 * groupH
+  readonly property int leftW: Math.min(Style.space(480), win.width - Style.space(80))
+  // The preview gets the wider side: it holds code and tables.
+  readonly property int previewW: Style.space(560)
   readonly property bool previewShown: win.width > (leftW + previewW + Style.space(160))
 
   Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
+
+  // Code takes its colors from the theme's own terminal palette, the one its
+  // terminal and editor use; read again whenever the theme changes.
+  Commons.WatchedFile { id: themePalette; path: Commons.Color.currentThemePath + "/colors.toml" }
+  function hexOf(c) {
+    function h(v) { var x = Math.round(v * 255).toString(16); return x.length < 2 ? "0" + x : x }
+    return "#" + h(c.r) + h(c.g) + h(c.b)
+  }
+  readonly property var syntax: Model.themeSyntax(themePalette.text, {
+    red: hexOf(Commons.Color.urgent), yellow: hexOf(Commons.Color.warning), green: hexOf(root.accent),
+    magenta: hexOf(root.claudeTone), orange: hexOf(root.claudeTone), cyan: hexOf(root.accent), blue: hexOf(root.accent)
+  })
 
   onQueryChanged: { selectedIndex = 0; if (deep) searchTimer.restart() }
   onTabIndexChanged: { selectedIndex = 0; tabStrip.positionViewAtIndex(tabIndex, ListView.Contain) }
@@ -647,8 +661,7 @@ Item {
       id: card
       // The row puts a gap on each side of the divider, so two of them.
       width: root.pad * 2 + root.leftW + (root.previewShown ? root.pad * 2 + 1 + root.previewW : 0)
-      height: Math.min(root.pad * 2 + root.headerH + root.tabsH + Style.spacing.hairline + root.listH
-                         + root.hintH + Style.space(8) * 4,
+      height: Math.min(root.pad * 2 + root.headerH + root.tabsH + root.listH + Style.space(8) * 2,
                        win.height * 0.82)
       anchors.centerIn: parent
       color: Color.menu.background
@@ -685,26 +698,15 @@ Item {
             width: parent.width
             height: root.headerH
 
-            // In message search the whole field takes a warm tint, so the mode shows.
+            // A quiet filled field; in message search or renaming it takes a
+            // warm tint, so the mode shows.
             Rectangle {
               anchors.fill: parent
-              anchors.leftMargin: -Style.space(8)
-              anchors.rightMargin: -Style.space(8)
+              anchors.leftMargin: -Style.space(10)
+              anchors.rightMargin: -Style.space(10)
               radius: Style.cornerRadius
-              color: Qt.rgba(root.claudeTone.r, root.claudeTone.g, root.claudeTone.b, 0.09)
-              visible: root.deep || root.renaming
-            }
-
-            // A line under the field: faint when empty, full once there is text.
-            Rectangle {
-              anchors.bottom: parent.bottom
-              anchors.left: parent.left
-              anchors.right: parent.right
-              height: Math.max(2, Style.spacing.hairline * 2)
-              radius: height / 2
-              readonly property color tone: root.deep || root.renaming ? root.claudeTone : root.accent
-              color: tone
-              opacity: searchInput.text.length > 0 || root.renaming ? 0.85 : 0.3
+              readonly property color tone: root.deep || root.renaming ? root.claudeTone : Color.menu.text
+              color: Qt.rgba(tone.r, tone.g, tone.b, root.deep || root.renaming ? 0.12 : 0.06)
             }
 
             Text {
@@ -713,7 +715,8 @@ Item {
               anchors.verticalCenter: parent.verticalCenter
               textFormat: Text.PlainText
               text: root.renaming ? "󰏫" : root.deep ? "󰍉" : "󱅳"
-              color: root.renaming || root.deep ? root.claudeTone : root.accent
+              color: root.renaming || root.deep ? root.claudeTone : Color.menu.text
+              opacity: root.renaming || root.deep ? 1 : 0.5
               font.family: Style.font.family
               font.pixelSize: Style.font.subtitle
             }
@@ -860,15 +863,6 @@ Item {
                     font.bold: tab.current
                   }
 
-                  Text {
-                    anchors.baseline: tabName.baseline
-                    textFormat: Text.PlainText
-                    text: Commons.I18n.formatNumber(tab.modelData.count)
-                    color: tab.current ? root.accent : Color.menu.text
-                    opacity: tab.current ? 0.7 : 0.35
-                    font.family: Style.font.family
-                    font.pixelSize: Style.font.caption
-                  }
                 }
 
                 Rectangle {
@@ -909,17 +903,10 @@ Item {
             }
           }
 
-          Rectangle {
-            width: parent.width
-            height: Style.spacing.hairline
-            color: Color.menu.text
-            opacity: 0.12
-          }
-
           // The chats, under day headers.
           Item {
             width: parent.width
-            height: parent.height - root.headerH - root.tabsH - Style.spacing.hairline - root.hintH - parent.spacing * 4
+            height: parent.height - root.headerH - root.tabsH - parent.spacing * 2
 
             Column {
               anchors.centerIn: parent
@@ -976,32 +963,41 @@ Item {
               height: Style.space(18)
               visible: listView.contentY + listView.height < listView.contentHeight - 1
             }
-          }
 
-          // Status line: a transient note, or the shortcuts as keycaps.
-          Item {
-            width: parent.width
-            height: root.hintH
-
-            Text {
+            // A passing note (copied, pinned, …), floating over the list's foot.
+            Rectangle {
               visible: root.note.length > 0
-              anchors.verticalCenter: parent.verticalCenter
-              width: parent.width
-              textFormat: Text.PlainText
-              elide: Text.ElideRight
-              text: root.note
-              color: root.accent
-              font.family: Style.font.family
-              font.pixelSize: Style.font.caption
+              anchors.bottom: parent.bottom
+              anchors.bottomMargin: Style.space(8)
+              anchors.horizontalCenter: parent.horizontalCenter
+              width: Math.min(parent.width - Style.space(16), noteText.implicitWidth + Style.space(28))
+              height: noteText.implicitHeight + Style.space(12)
+              radius: height / 2
+              color: Qt.tint(Color.menu.background, Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.16))
+              border.width: Style.spacing.hairline
+              border.color: Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.4)
+
+              Text {
+                id: noteText
+                anchors.centerIn: parent
+                width: Math.min(implicitWidth, parent.width - Style.space(28))
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                text: root.note
+                color: root.accent
+                font.family: Style.font.family
+                font.pixelSize: Style.font.caption
+              }
             }
 
-            // The shortcuts live behind F1; only the way there is shown.
-            KeyHint {
-              visible: root.note.length === 0
-              anchors.verticalCenter: parent.verticalCenter
-              keys: "F1"
-              label: strings.t("key.help")
-              opacity: 0.7
+            // Without the preview, the way to the shortcuts sits here.
+            HelpButton {
+              visible: !root.previewShown && root.note.length === 0
+              anchors.right: parent.right
+              anchors.bottom: parent.bottom
+              anchors.margins: Style.space(6)
+              menu: root
+              label: strings.t("help.title")
             }
           }
         }

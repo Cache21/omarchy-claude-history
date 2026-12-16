@@ -8,7 +8,7 @@ import "Model.js" as Model
 // (flattened to one line) or a table. Code, formulas and tables sit on a faint
 // box, quotes behind a rule.
 //
-// Bold, italic and `code` inside the text, comments and strings in code,
+// Bold, italic and `code` inside the text, each kind of word in code,
 // table cells and a search's highlighted words are drawn as rich text built by
 // Model.blockHtml, which escapes every character of the message first; a block
 // with none of those stays plain text.
@@ -41,12 +41,19 @@ Item {
 
   // Colors for the rich text, solid hex over the card's background.
   function hexOf(c) { return Qt.tint(Color.menu.background, c).toString().slice(0, 7) }
-  readonly property var colors: ({
-    mark: markColor,
-    chip: hexOf(Qt.rgba(foreground.r, foreground.g, foreground.b, 0.13)),
-    comment: hexOf(Qt.rgba(foreground.r, foreground.g, foreground.b, 0.5)),
-    string: hexOf(Qt.rgba(stringTone.r, stringTone.g, stringTone.b, 0.9))
-  })
+  // Each kind of code (keyword, string, number…) in its color from the
+  // theme's palette; strings fall back to Claude's tone without one.
+  property var syntax: ({})
+  readonly property var colors: {
+    var c = {
+      mark: markColor,
+      chip: hexOf(Qt.rgba(foreground.r, foreground.g, foreground.b, 0.13)),
+      comment: hexOf(Qt.rgba(foreground.r, foreground.g, foreground.b, 0.5)),
+      string: hexOf(Qt.rgba(stringTone.r, stringTone.g, stringTone.b, 0.9))
+    }
+    for (var k in syntax) if (k !== "mark" && k !== "chip" && k !== "comment") c[k] = syntax[k]
+    return c
+  }
   readonly property var rich: Model.blockHtml(kind, body, lang, header, query, colors)
 
   width: fit ? Math.min(maxWidth, Math.max(label.implicitWidth, showLang ? langLabel.implicitWidth : 0) + insetX * 2) : maxWidth

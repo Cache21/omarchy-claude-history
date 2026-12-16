@@ -1,7 +1,7 @@
 // node tests/model.test.js
 const fs = require("fs"), path = require("path"), assert = require("assert")
 const src = fs.readFileSync(path.join(__dirname, "..", "Model.js"), "utf8").replace(".pragma library", "")
-const M = new Function(src + "; return { parseSessions, filterSessions, moveSelection, fold, dayGroup, buildRows, rowIndexOf, isUntitled, matchRanges, payloadQuery, projectTabs, projectLabel, stepTab, projectForFolder, parsePreview, textQuery, parseHits, highlightHtml, cleanTitle, withSession, pickProjects, ago, blockHtml, splitInline, plainOf }")()
+const M = new Function(src + "; return { parseSessions, filterSessions, moveSelection, fold, dayGroup, buildRows, rowIndexOf, isUntitled, matchRanges, payloadQuery, projectTabs, projectLabel, stepTab, projectForFolder, parsePreview, textQuery, parseHits, highlightHtml, cleanTitle, withSession, pickProjects, ago, blockHtml, splitInline, plainOf, codeSpans, themeSyntax }")()
 
 const id = "ce6e7f12-d1cc-4286-a396-56b3ba86c57f"
 const rows = M.parseSessions(JSON.stringify([
@@ -127,3 +127,36 @@ console.log("ok")
 }
 console.log("extra tests ok")
 
+
+// ---- code highlighting ----
+{
+  const kinds = (t, l) => M.codeSpans(t, l).map(s => [t.slice(s.start, s.end), s.kind])
+  const has = (t, l, word, kind) => assert.ok(kinds(t, l).some(([w, k]) => w === word && k === kind), `${l}: ${word} as ${kind} in ${JSON.stringify(kinds(t, l))}`)
+  const py = 'def fetch(url: str) -> bytes:\n    return http.get(url, timeout=10)  # retry\nraise RuntimeError("no")'
+  has(py, "python", "def", "keyword"); has(py, "python", "fetch", "def"); has(py, "python", "str", "type")
+  has(py, "python", "get", "call"); has(py, "python", "10", "number"); has(py, "python", "# retry", "comment")
+  has(py, "python", "RuntimeError", "type"); has(py, "python", '"no"', "string")
+  const rs = '#[derive(Debug)]\nfn main() { println!("{}", 2u64); }'
+  has(rs, "rust", "#[derive(Debug)]", "attr"); has(rs, "rust", "main", "def"); has(rs, "rust", "println!", "builtin"); has(rs, "rust", "2u64", "number")
+  has("SELECT id FROM t -- x", "sql", "SELECT", "keyword"); has("SELECT id FROM t -- x", "sql", "-- x", "comment")
+  has('{"a": true}', "json", '"a"', "key"); has('{"a": true}', "json", "true", "builtin")
+  has('name = "x"', "toml", "name", "key")
+  has('echo "$HOME" # c', "bash", "echo", "builtin"); has('echo "$HOME" # c', "bash", "# c", "comment")
+  has('<a href="x">t</a>', "html", "a", "keyword"); has('<a href="x">t</a>', "html", "href", "key")
+  // Any language: an unknown fence still gets calls, numbers, strings and # comments.
+  has('let y = foo(3) # note', "weird", "foo", "call"); has('let y = foo(3) # note', "weird", "# note", "comment")
+  // A member is never a keyword; a word with accents stays one word.
+  assert.ok(!kinds("System.out.in", "java").some(([w]) => w === "out" || w === "in"), "members are not keywords")
+  assert.ok(!kinds("(asíncrono)", "").some(([w]) => w === "as"), "accented words stay whole")
+  // Spans never overlap.
+  const sp = M.codeSpans(py + "\n" + rs, "rust")
+  for (let i = 1; i < sp.length; i++) assert.ok(sp[i].start >= sp[i - 1].end, "no overlap")
+  // The theme's palette: valid hex only, fallbacks otherwise.
+  const syn = M.themeSyntax('red = "#ea6962"\ngreen = "#zzzzzz"\nblue = "#7daea3"', { green: "#00ff00" })
+  assert.strictEqual(syn.keyword, "#ea6962"); assert.strictEqual(syn.string, "#00ff00"); assert.strictEqual(syn.call, "#7daea3")
+  assert.strictEqual(M.themeSyntax("", {}).keyword, "#a0a0a0")
+  // Markup in code is escaped; bad colors never reach the markup.
+  const html = M.blockHtml("code", 'x = "<img src=y>"', "python", false, "", { string: 'red;background:url(x)' })
+  assert.ok(html.indexOf("<img") < 0 && html.indexOf("url(") < 0, html)
+  console.log("highlight tests ok")
+}

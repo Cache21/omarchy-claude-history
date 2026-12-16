@@ -27,7 +27,7 @@ Item {
 
       Text {
         anchors.left: parent.left
-        anchors.right: headerPill.left
+        anchors.right: helpButton.left
         anchors.rightMargin: Style.space(10)
         anchors.bottom: parent.bottom
         textFormat: Text.PlainText
@@ -41,14 +41,13 @@ Item {
         font.italic: menu.selected !== null && Model.isUntitled(menu.selected)
       }
 
-      StatusPill {
-        id: headerPill
-        visible: menu.selected !== null && menu.selected.running
-        width: visible ? implicitWidth : 0
+      // The way to the shortcuts (F1).
+      HelpButton {
+        id: helpButton
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        text: strings.t("running")
-        tone: menu.accent
+        menu: pane.menu
+        label: strings.t("help.title")
       }
     }
 
@@ -59,7 +58,8 @@ Item {
       text: !menu.selected ? ""
         : [menu.selected.projectShort,
            menu.capitalized(new Date(menu.selected.last).toLocaleString(menu.labelLocale, "dddd d MMM, HH:mm")),
-           strings.tn("prompts", menu.selected.prompts).arg(Commons.I18n.formatNumber(menu.selected.prompts))].join("  ·  ")
+           strings.tn("prompts", menu.selected.prompts).arg(Commons.I18n.formatNumber(menu.selected.prompts))]
+           .concat(menu.selected.running ? [strings.t("running")] : []).join("  ·  ")
       color: Color.menu.text
       opacity: 0.45
       font.family: Style.font.family
@@ -67,20 +67,10 @@ Item {
     }
   }
 
-  Rectangle {
-    id: previewRule
-    anchors.top: previewHeader.bottom
-    anchors.topMargin: Style.space(14)
-    width: parent.width
-    height: Style.spacing.hairline
-    color: Color.menu.text
-    opacity: 0.12
-  }
-
   Flickable {
     id: previewScroll
-    anchors.top: previewRule.bottom
-    anchors.topMargin: Style.space(2)
+    anchors.top: previewHeader.bottom
+    anchors.topMargin: Style.space(6)
     anchors.bottom: parent.bottom
     width: parent.width
     contentWidth: width
@@ -105,10 +95,10 @@ Item {
       width: previewScroll.width
       topPadding: Style.space(14)
       bottomPadding: Style.space(4)
-      spacing: Style.space(14)
+      spacing: Style.space(16)
 
       // Your messages in an accent-tinted bubble on the right,
-      // Claude's in a faint warm one on the left.
+      // Claude's as plain text under its name.
       Repeater {
         model: menu.preview || []
 
@@ -119,6 +109,7 @@ Item {
           claudeTone: menu.claudeTone
           query: menu.previewQuery
           markColor: menu.markHex
+          syntax: menu.syntax
         }
       }
     }
