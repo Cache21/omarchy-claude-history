@@ -30,6 +30,13 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 "$h" full "$id" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert len(d) == 2 and d[1]["blocks"][0]["x"] == "It races the \ufdd0close\ufdd1 handshake." and d[1]["ts"] == 0' || fail "full transcript as JSON"
 "$h" full "$id" "handshake" | grep -q '"hit": true' || fail "full marks the message a query lands on"
 
+# Each chat carries when its transcript last changed, so a new reply refreshes the preview.
+u1=$("$h" list | python3 -c 'import json,sys; print([s for s in json.load(sys.stdin) if s["id"] == sys.argv[1]][0]["updated"])' "$id")
+[[ $u1 =~ ^[0-9]+$ && $u1 -gt 0 ]] || fail "list gives the transcript's update time"
+touch -d '+1 minute' "$tmp/projects/-p/$id.jsonl"
+u2=$("$h" list | python3 -c 'import json,sys; print([s for s in json.load(sys.stdin) if s["id"] == sys.argv[1]][0]["updated"])' "$id")
+(( u2 > u1 )) || fail "update time follows the transcript"
+
 # The title cache: later lines are read on the next list, a replaced file from scratch.
 f="$tmp/projects/-p/$id.jsonl"
 [[ -s $tmp/state/omarchy-claude-history/titles.json ]] || fail "list keeps a title cache"

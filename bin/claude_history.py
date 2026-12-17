@@ -160,6 +160,14 @@ def cmd_list(claude_dir, state_dir):
             paths[path] = sid
     titles = {paths[p]: t for p, t in cached_titles(sorted(paths), state_dir).items() if t}
     resumable = set(paths.values())
+    # When each transcript last changed (ms): Claude's replies land there and
+    # not in history.jsonl, so the menu keys its preview cache on this.
+    updated = {}
+    for path, sid in paths.items():
+        try:
+            updated[sid] = max(updated.get(sid, 0), os.stat(path).st_mtime_ns // 1000000)
+        except OSError:
+            pass
 
     # Sessions running right now: Claude Code keeps <pid>.json per live process.
     # procStart is the process start time, so a recycled pid doesn't count.
@@ -188,6 +196,7 @@ def cmd_list(claude_dir, state_dir):
             "project": project,
             "projectShort": clean(short, 120),
             "last": int(s["last"]),
+            "updated": updated.get(s["id"], 0),
             "prompts": s["prompts"],
             "resumable": s["id"] in resumable,
             "running": s["id"] in live,

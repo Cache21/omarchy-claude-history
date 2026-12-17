@@ -1,7 +1,7 @@
 // node tests/model.test.js
 const fs = require("fs"), path = require("path"), assert = require("assert")
 const src = fs.readFileSync(path.join(__dirname, "..", "Model.js"), "utf8").replace(".pragma library", "")
-const M = new Function(src + "; return { parseSessions, filterSessions, moveSelection, fold, dayGroup, buildRows, rowIndexOf, isUntitled, matchRanges, payloadQuery, projectTabs, projectLabel, stepTab, projectForFolder, parsePreview, textQuery, parseHits, highlightHtml, cleanTitle, withSession, pickProjects, ago, blockHtml, splitInline, plainOf, codeSpans, themeSyntax }")()
+const M = new Function(src + "; return { parseSessions, filterSessions, moveSelection, fold, dayGroup, buildRows, rowIndexOf, isUntitled, matchRanges, payloadQuery, projectTabs, projectLabel, stepTab, projectForFolder, parsePreview, textQuery, parseHits, highlightHtml, cleanTitle, withSession, previewKey, prunePreviews, pickProjects, ago, blockHtml, splitInline, plainOf, codeSpans, themeSyntax }")()
 
 const id = "ce6e7f12-d1cc-4286-a396-56b3ba86c57f"
 const rows = M.parseSessions(JSON.stringify([
@@ -70,6 +70,32 @@ assert.deepStrictEqual(pv[1].blocks.map(b => b.t), ["code"], "unknown kinds and 
 assert.strictEqual(pv[1].blocks[0].x.length, 1000)
 assert.deepStrictEqual(M.parsePreview("nope"), [])
 console.log("ok")
+
+// ---- preview cache: a new reply (transcript changed) means a new key
+{
+  const a = "bbbbbbbb-0000-0000-0000-000000000001", b = "bbbbbbbb-0000-0000-0000-000000000002"
+  const before = M.parseSessions(JSON.stringify([
+    { id: a, title: "A", project: "/p", last: 10, updated: 100, resumable: true },
+    { id: b, title: "B", project: "/p", last: 20, resumable: true },
+  ]))
+  assert.strictEqual(before[0].updated, 100)
+  assert.strictEqual(before[1].updated, 0, "missing update time reads as 0")
+  assert.strictEqual(M.parseSessions(JSON.stringify([{ id: a, updated: "x" }]))[0].updated, 0, "bad update time reads as 0")
+  const after = M.withSession(before, a, { updated: 250 })
+  assert.notStrictEqual(M.previewKey(before[0], ""), M.previewKey(after[0], ""), "Claude's reply changes the key")
+  assert.notStrictEqual(M.previewKey(before[0], ""), M.previewKey(before[0], "q"), "the query is part of the key")
+  assert.strictEqual(M.previewKey(null, ""), "")
+  const cache = {}
+  cache[M.previewKey(before[0], "")] = "old A"
+  cache[M.previewKey(before[0], "a:b")] = "old A, query with a colon"
+  cache[M.previewKey(before[1], "")] = "B"
+  cache[M.previewKey(before[1], "x:y")] = "B, query with a colon"
+  cache["cccccccc-0000-0000-0000-000000000003:1:1:"] = "gone from the list"
+  cache["junk"] = 1
+  assert.deepStrictEqual(Object.values(M.prunePreviews(cache, after)).sort(), ["B", "B, query with a colon"],
+    "keeps what still matches, drops old versions and chats no longer listed")
+  assert.deepStrictEqual(M.prunePreviews(null, after), {})
+}
 
 // ---- pins, transcript hits, renaming
 {

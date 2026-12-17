@@ -168,7 +168,8 @@ Item {
     return n
   }
 
-  // Preview of the selected chat, cached per session and last activity.
+  // Preview of the selected chat, cached until its transcript changes
+  // (Model.previewKey); each list reload drops what no longer matches.
   property var previewCache: ({})
   property string previewKey: ""
   readonly property var preview: previewKey !== "" && previewCache[previewKey] !== undefined ? previewCache[previewKey] : null
@@ -449,7 +450,7 @@ Item {
     var s = root.selected
     if (!s || !root.opened || !root.previewShown) { root.previewKey = ""; return }
     var q = root.deep && root.hitsCurrent ? root.textQuery : ""
-    var key = s.id + ":" + s.last + ":" + q
+    var key = Model.previewKey(s, q)
     root.previewQuery = q
     root.previewKey = key
     if (root.previewCache[key] !== undefined) { Qt.callLater(root.landPreview); return }
@@ -573,6 +574,7 @@ Item {
     stdout: StdioCollector { id: listOut }
     onExited: function(code) {
       root.sessions = code === 0 ? Model.parseSessions(listOut.text) : []
+      if (code === 0) root.previewCache = Model.prunePreviews(root.previewCache, root.sessions)
       root.loaded = true
       root.listPending = false
       root.applyContext()
