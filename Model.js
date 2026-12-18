@@ -28,6 +28,7 @@ function parseSessions(text) {
       project: String(s.project || "").slice(0, 1024),
       projectShort: String(s.projectShort || s.project || "").slice(0, 160),
       last: isFinite(last) && last > 0 ? last : 0,
+      updated: isFinite(Number(s.updated)) && Number(s.updated) > 0 ? Math.floor(Number(s.updated)) : 0,
       prompts: Math.max(0, Math.floor(Number(s.prompts) || 0)),
       resumable: s.resumable === true,
       running: s.running === true,
@@ -122,6 +123,30 @@ function withSession(sessions, id, changes) {
     c.haystack = fold([c.title, c.prompt, c.projectShort].join(" "))
     return c
   })
+}
+
+// The preview cache key: a chat's preview stays valid until its transcript
+// changes (Claude's replies are written there, not to history.jsonl), so the
+// key carries when the transcript last changed, its last prompt and the query.
+function previewKey(session, query) {
+  if (!session) return ""
+  return session.id + ":" + (session.updated || 0) + ":" + (session.last || 0) + ":" + String(query || "")
+}
+
+// The cached previews still worth keeping: those whose key matches a chat as
+// the list now has it. Older versions and chats no longer listed are dropped,
+// so the cache doesn't grow for as long as the shell runs.
+function prunePreviews(cache, sessions) {
+  var live = {}
+  for (var i = 0; i < (sessions || []).length; i++) live[previewKey(sessions[i], "")] = true
+  var out = {}
+  for (var key in cache || {}) {
+    // The query itself may hold colons: the chat's part ends at the third one.
+    var parts = key.split(":")
+    if (parts.length < 4) continue
+    if (live[parts.slice(0, 3).join(":") + ":"]) out[key] = cache[key]
+  }
+  return out
 }
 
 // The tabs: "all" first, then every project that still has a chat you can
