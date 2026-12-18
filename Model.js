@@ -86,27 +86,6 @@ function parseHits(text) {
   return out
 }
 
-// Text as rich-text markup with the given ranges behind a highlighter color.
-// Everything from the text is escaped first, so the only markup is ours.
-function highlightHtml(text, ranges, color, preserveSpaces) {
-  text = String(text || "")
-  function esc(t) {
-    t = t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
-    if (preserveSpaces) t = t.replace(/ /g, "&nbsp;")
-    return t.replace(/\n/g, "<br>")
-  }
-  var safeColor = /^#[0-9a-fA-F]{6}$/.test(String(color)) ? color : "#806020"
-  var out = "", at = 0
-  for (var i = 0; i < (ranges || []).length; i++) {
-    var r = ranges[i]
-    if (r.start < at || r.end > text.length || r.end <= r.start) continue
-    out += esc(text.slice(at, r.start)) + '<span style="background-color:' + safeColor + '">'
-         + esc(text.slice(r.start, r.end)) + "</span>"
-    at = r.end
-  }
-  return out + esc(text.slice(at))
-}
-
 // A title typed for a chat, cleaned like the helper cleans it; "" for none.
 function cleanTitle(text) {
   return String(text || "").replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").split(/\s+/)
@@ -568,15 +547,20 @@ var CODE_KINDS = ["comment", "string", "number", "keyword", "def", "type", "buil
 function styledHtml(plain, spans, colors, preserveSpaces) {
   var cuts = [0, plain.length]
   for (var i = 0; i < spans.length; i++) cuts.push(spans[i].start, spans[i].end)
-  cuts = cuts.filter(function(v, k, a) { return v >= 0 && v <= plain.length && a.indexOf(v) === k })
+  cuts = cuts.filter(function(v) { return v >= 0 && v <= plain.length })
              .sort(function(a, b) { return a - b })
+  // Spans by start; a sweep keeps only those still open, so big code blocks stay linear.
+  var order = spans.slice().sort(function(x, y) { return x.start - y.start })
+  var next = 0, open = []
   var mark = safeHex(colors.mark, "#806020"), chip = safeHex(colors.chip, "#333344")
   var out = ""
   for (var c = 0; c + 1 < cuts.length; c++) {
     var a = cuts[c], b = cuts[c + 1]
     if (b <= a) continue
+    while (next < order.length && order[next].start <= a) open.push(order[next++])
+    open = open.filter(function(sp) { return sp.end > a })
     var on = {}
-    for (var j = 0; j < spans.length; j++) if (spans[j].start <= a && spans[j].end >= b) on[spans[j].kind] = true
+    for (var j = 0; j < open.length; j++) if (open[j].end >= b) on[open[j].kind] = true
     var style = []
     if (on.b || on.def) style.push("font-weight:bold")
     if (on.i || on.comment) style.push("font-style:italic")

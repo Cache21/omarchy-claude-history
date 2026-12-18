@@ -413,7 +413,7 @@ def read_messages(path, last=None):
         size = f.seek(0, 2)
         if last is None:
             f.seek(0)
-            return merge(line_entries(f.read().split(b"\n")))
+            return merge(line_entries(f))
         entries, end, piece, carry = [], size, 1 << 20, b""
         while True:
             start = max(0, end - piece)
@@ -451,8 +451,12 @@ def cmd_transcript(path, mode, query=""):
     if mode == "full":
         # Every message, the first one holding the query marked.
         hit = first_hit() if words else -1
+        # The newest messages, or those around the hit when it lies further back.
+        start = max(0, len(msgs) - LIMITS.messages)
+        if 0 <= hit < start:
+            start = max(0, hit - LIMITS.messages // 2)
         json.dump([{"role": m["role"], "hit": k == hit, "ts": m["ts"], "blocks": blocks_of(m["text"])}
-                   for k, m in enumerate(msgs)][-LIMITS.messages:], sys.stdout, ensure_ascii=False)
+                   for k, m in enumerate(msgs)][start:start + LIMITS.messages], sys.stdout, ensure_ascii=False)
     elif mode == "preview":
         # With a query: the first message holding every word, a few on each side.
         hit = first_hit() if words else -1
@@ -491,12 +495,13 @@ def cmd_rename(path, sid, title):
     if not title:
         sys.exit(2)
     line = json.dumps({"type": "custom-title", "customTitle": title, "sessionId": sid}, ensure_ascii=False, separators=(",", ":"))
-    with open(path, "rb+") as f:
-        f.seek(0, 2)
+    with open(path, "rb") as f:
         lead = b""
-        if f.tell() > 0:
+        if f.seek(0, 2) > 0:
             f.seek(-1, 2)
             lead = b"" if f.read(1) == b"\n" else b"\n"
+    # Append mode: the kernel writes at the real end even if Claude Code wrote meanwhile.
+    with open(path, "ab") as f:
         f.write(lead + line.encode("utf-8") + b"\n")
 
 
@@ -530,7 +535,7 @@ def cmd_search(claude_dir, query):
     root = os.path.join(claude_dir, "projects")
     try:
         proc = subprocess.run(["rg", "--no-config", "-i", "-uu", "--max-depth", "2", "-g", "*.jsonl",
-                               "-m", "40", "--no-line-number", "--with-filename", "-e", pattern, "--", root],
+                               "--no-line-number", "--with-filename", "-e", pattern, "--", root],
                               capture_output=True, timeout=15)
         lines = proc.stdout.split(b"\n")
     except (OSError, subprocess.TimeoutExpired):

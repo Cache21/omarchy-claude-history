@@ -1,7 +1,7 @@
 // node tests/model.test.js
 const fs = require("fs"), path = require("path"), assert = require("assert")
 const src = fs.readFileSync(path.join(__dirname, "..", "Model.js"), "utf8").replace(".pragma library", "")
-const M = new Function(src + "; return { parseSessions, filterSessions, moveSelection, fold, dayGroup, buildRows, rowIndexOf, isUntitled, matchRanges, payloadQuery, projectTabs, projectLabel, stepTab, projectForFolder, parsePreview, textQuery, parseHits, highlightHtml, cleanTitle, withSession, previewKey, prunePreviews, pickProjects, ago, blockHtml, splitInline, plainOf, codeSpans, themeSyntax }")()
+const M = new Function(src + "; return { parseSessions, filterSessions, moveSelection, fold, dayGroup, buildRows, rowIndexOf, isUntitled, matchRanges, payloadQuery, projectTabs, projectLabel, stepTab, projectForFolder, parsePreview, textQuery, parseHits, cleanTitle, withSession, previewKey, prunePreviews, pickProjects, ago, blockHtml, splitInline, plainOf, codeSpans, themeSyntax, styledHtml }")()
 
 const id = "ce6e7f12-d1cc-4286-a396-56b3ba86c57f"
 const rows = M.parseSessions(JSON.stringify([
@@ -113,11 +113,15 @@ console.log("ok")
   assert.deepStrictEqual(M.filterSessions(ss, "websocket", false, "", { [a]: "…the websocket…" }).map(s => s.id), [a], "deep search lists exactly its hits")
   assert.deepStrictEqual(M.filterSessions(ss, "newest", false, "", {}).map(s => s.id), [], "deep search ignores titles")
   assert.strictEqual(M.filterSessions(ss, "websocket @zzz", false, "", { [a]: "x" }).length, 0, "@folder still applies")
-  const html = M.highlightHtml('<img src="x"> a&b\nnew', M.matchRanges('<img src="x"> a&b\nnew', "img"), "#aabbcc")
-  assert.ok(html.indexOf("<img") < 0 && html.indexOf("&lt;") === 0 + html.indexOf("&lt;"), "markup escaped")
-  assert.strictEqual(html, '&lt;<span style="background-color:#aabbcc">img</span> src=&quot;x&quot;&gt; a&amp;b<br>new')
-  assert.ok(M.highlightHtml("x", [], "red;}<b>").indexOf("<b>") < 0, "color is validated")
-  assert.strictEqual(M.highlightHtml("a b", [], "#000000", true), "a&nbsp;b")
+  const plain = '<img src="x"> a&b\nnew'
+  const marks = M.matchRanges(plain, "img").map(r => ({ start: r.start, end: r.end, kind: "mark" }))
+  const html = M.styledHtml(plain, marks, { mark: "#aabbcc" })
+  assert.strictEqual(html, '&lt;<span style="background-color:#aabbcc">img</span> src=&quot;x&quot;&gt; a&amp;b<br>new', "markup escaped")
+  assert.ok(M.styledHtml("x", [{ start: 0, end: 1, kind: "mark" }], { mark: "red;}<b>" }).indexOf("<b>") < 0, "color is validated")
+  assert.strictEqual(M.styledHtml("a b", [], {}, true), "a&nbsp;b")
+  // Overlapping spans: each piece takes every span covering it.
+  assert.strictEqual(M.styledHtml("abcd", [{ start: 0, end: 3, kind: "b" }, { start: 1, end: 2, kind: "mark" }], { mark: "#111111" }),
+    '<span style="font-weight:bold">a</span><span style="font-weight:bold;background-color:#111111">b</span><span style="font-weight:bold">c</span>d')
   assert.strictEqual(M.textQuery("ab @proj"), "", "too short")
   assert.strictEqual(M.textQuery("Café  @proj  rápido"), "cafe rapido")
   assert.deepStrictEqual(M.parseHits('{"bad":"x","' + a + '":"a\\u0007b"}'), { [a]: "a b" })

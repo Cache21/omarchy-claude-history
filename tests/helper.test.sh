@@ -71,4 +71,24 @@ assert len(d) == 16, len(d)
 assert texts[-1] == "answer 399 part 0" and d[-1]["blocks"][1]["x"] == "answer 399 part 1", texts[-1]
 assert texts[0] == "question 392", texts[0]
 ' || fail "preview from the end of a long chat"
+
+# Search: many tool lines with the word before the message that says it.
+noisy=33333333-4444-5555-6666-777777777777
+{ for k in $(seq 50); do echo '{"type":"user","message":{"content":[{"type":"tool_result","content":"quokka noise"}]}}'; done
+  echo '{"type":"user","message":{"content":"where is the quokka?"}}'; } >"$tmp/projects/-p/$noisy.jsonl"
+"$h" search "quokka" | grep -q "$noisy" || fail "search looks past tool output that holds the word"
+
+# Reader of a chat longer than its limit: an early hit stays in the window.
+huge=44444444-5555-6666-7777-888888888888
+python3 - "$tmp/projects/-p/$huge.jsonl" <<'PY'
+import json, sys
+with open(sys.argv[1], "w") as f:
+    for k in range(2100):
+        f.write(json.dumps({"type": "user" if k % 2 == 0 else "assistant", "message": {"content": "pangolin" if k == 10 else f"m {k}"}}, separators=(",", ":")) + "\n")
+PY
+"$h" full "$huge" "pangolin" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert len(d) == 2000 and any(m["hit"] for m in d)' || fail "full keeps an early hit"
+
+# Rename appends at the real end, even when the file grew after it was opened.
+"$h" rename "$id" "Third name"
+tail -n 1 "$f" | grep -q '"customTitle":"Third name"' || fail "rename appends a line"
 echo "helper tests ok"
